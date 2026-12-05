@@ -1,0 +1,28 @@
+template,rank,ilvl,req_level,req_ip_state,fallback_level,gold,materials,label,bonus_scale
+# --- vanilla legendaries (Thunderfury, Sulfuras, Atiesh x4, Ashbringer). Rank 0 = the stock item (ilvl 76-90, level 60).
+# req_ip_state = mod-individual-progression state the character must have REACHED (IP awards it on the boss kill named in label).
+# fallback_level = level needed instead of the IP state when the Lua runs in level-only mode.
+# materials = itemEntry x count, separated by ';'  (all IDs verified in AzerothCore item_template)
+# bonus_scale = how much of each weapon's legendary premium applies (1 = full, 0 = none). The ilvl 277 ranks use 0:
+#   they equal a heroic-ICC epic (plus the weapon's own procs), so Shadowmourne (284) stays the strongest item.
+vanilla,1,115,70,8,68,300,29434x20;23572x2,The Dark Portal is open to you,1
+vanilla,2,128,70,9,70,600,29434x30;30183x4,Prince Malchezaar (Karazhan) defeated,1
+vanilla,3,141,70,10,70,900,29434x50;30183x8,Kael'thas (Tempest Keep) defeated,1
+vanilla,4,154,70,12,70,1500,29434x75;30183x10;32428x5,Illidan (Black Temple) defeated,1
+vanilla,5,200,80,13,78,2000,40752x25;43102x4,Kil'jaeden (Sunwell Plateau) defeated,1
+vanilla,6,213,80,14,80,3000,40753x40;43102x8,Kel'Thuzad (Naxxramas) defeated,1
+vanilla,7,226,80,15,80,4000,45624x40;45087x4,Yogg-Saron (Ulduar) defeated,1
+vanilla,8,245,80,16,80,5000,47241x50;45087x8,Anub'arak (Trial of the Crusader) defeated,1
+vanilla,9,264,80,17,80,7500,49426x60;49908x6,The Lich King (Icecrown Citadel) defeated,1
+vanilla,10,277,80,18,80,10000,49426x95;49908x12;34057x4,Halion (Ruby Sanctum) defeated,0
+# --- Burning Crusade legendaries (Warglaives, Thori'dal, Kael'thas' 7). Rank 0 = stock (level 70). No Outland ranks:
+#     they already are top Outland items; they start climbing when Northrend opens.
+tbc,1,200,80,13,78,2000,40752x25;43102x4,Kil'jaeden (Sunwell Plateau) defeated,1
+tbc,2,213,80,14,80,3000,40753x40;43102x8,Kel'Thuzad (Naxxramas) defeated,1
+tbc,3,226,80,15,80,4000,45624x40;45087x4,Yogg-Saron (Ulduar) defeated,1
+tbc,4,245,80,16,80,5000,47241x50;45087x8,Anub'arak (Trial of the Crusader) defeated,1
+tbc,5,264,80,17,80,7500,49426x60;49908x6,The Lich King (Icecrown Citadel) defeated,1
+tbc,6,277,80,18,80,10000,49426x95;49908x12;34057x4,Halion (Ruby Sanctum) defeated,0
+# --- Val'anyr (Ulduar, ilvl 245). Two catch-up ranks, capped at 277 so Shadowmourne (284) stays the top item.
+valanyr,1,258,80,16,80,6000,47241x60;45087x10,Anub'arak (Trial of the Crusader) defeated,1
+valanyr,2,277,80,18,80,10000,49426x95;49908x12;34057x4,Halion (Ruby Sanctum) defeated,0

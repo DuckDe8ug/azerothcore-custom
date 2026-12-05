@@ -1,0 +1,37 @@
+From: wow-kaelthas-weapons package
+Subject: [PATCH] Scripts/The Eye: keep Kael'thas enchanted weapons after the fight
+
+Comment out the two DoCastAOE(SPELL_REMOVE_ENCHANTED_WEAPONS) calls in
+boss_kaelthas::MoveInLineOfSight (intro) and boss_kaelthas::JustDied.
+Those casts run spell 39497, whose script destroys the seven legendaries
+by consuming them as reagents of spells 39498-39504.
+
+Apply on the Playerbot AzerothCore fork (same relative path) and rebuild
+worldserver. The SQL package also unbinds 39497 in spell_script_names, so
+this patch is recommended (survives a world-DB refresh) but not required
+to go live.
+
+Based on azerothcore/azerothcore-wotlk boss_kaelthas.cpp (master, cf08b7725068).
+
+--- a/src/server/scripts/Outland/TempestKeep/Eye/boss_kaelthas.cpp
++++ b/src/server/scripts/Outland/TempestKeep/Eye/boss_kaelthas.cpp
+@@ -278,7 +278,8 @@
+             me->SetInCombatWithZone();
+             me->SetUnitFlag(UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE | UNIT_FLAG_DISABLE_MOVE);
+             Talk(SAY_INTRO);
+-            DoCastAOE(SPELL_REMOVE_ENCHANTED_WEAPONS, true);
++            // wow-kaelthas-weapons: do not strip looted legendaries when the encounter starts.
++            // DoCastAOE(SPELL_REMOVE_ENCHANTED_WEAPONS, true);
+             ScheduleUniqueTimedEvent(21s, [&]
+             {
+                 IntroduceNewAdvisor(SAY_INTRO_THALADRED, ACTION_START_THALADRED);
+@@ -711,7 +712,8 @@
+     void JustDied(Unit* killer) override
+     {
+         BossAI::JustDied(killer);
+-        DoCastAOE(SPELL_REMOVE_ENCHANTED_WEAPONS, true);
++        // wow-kaelthas-weapons: do not strip looted legendaries when Kael'thas dies.
++        // DoCastAOE(SPELL_REMOVE_ENCHANTED_WEAPONS, true);
+     }
+ private:
+     uint32 _phase;

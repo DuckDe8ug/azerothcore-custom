@@ -1,0 +1,268 @@
+spell_id,stat_type,value,tooltip
+7518,12,7,Increases defense rating by 7.
+7517,12,6,Increases defense rating by 6.
+7597,32,14,Increases your critical strike rating by 14.
+9142,38,14,Increases attack power by 14.
+7598,32,28,Increases your critical strike rating by 28.
+9316,45,15,Increases spell power by 15.
+9318,45,18,Increases spell power by 18.
+9329,38,16,Increases attack power by 16.
+9330,38,18,Increases attack power by 18.
+9331,38,20,Increases attack power by 20.
+9332,38,22,Increases attack power by 22.
+9333,38,48,Increases attack power by 48.
+9334,38,26,Increases attack power by 26.
+9335,38,28,Increases attack power by 28.
+9336,38,30,Increases attack power by 30.
+9343,45,14,Increases spell power by 14.
+9344,45,15,Increases spell power by 15.
+9345,45,16,Increases spell power by 16.
+9346,45,18,Increases spell power by 18.
+9396,45,6,Increases spell power by 6.
+9408,45,12,Increases spell power by 12.
+13384,12,9,Increases defense rating by 9.
+9417,45,12,Increases spell power by 12.
+13387,12,12,Increases defense rating by 12.
+13385,12,10,Increases defense rating by 10.
+13386,12,11,Increases defense rating by 11.
+13667,14,40,Increases your parry rating by 40.
+13665,14,20,Increases your parry rating by 20.
+13675,15,10,Increases your block rating by 10.
+13881,45,29,Increases spell power by 29.
+14027,38,24,Increases attack power by 24.
+14047,45,23,Increases spell power by 23.
+14049,38,40,Increases attack power by 40.
+14052,38,60,Increases attack power by 60.
+14055,45,35,Increases spell power by 35.
+14054,45,27,Increases spell power by 27.
+14056,38,50,Increases attack power by 50.
+14097,38,45,Increases attack power by 45 when fighting Demons.
+14089,38,36,Increases attack power by 36.
+14254,45,19,Increases spell power by 19.
+14799,45,20,Increases spell power by 20.
+14798,45,30,Increases spell power by 30.
+15714,45,22,Increases spell power by 22.
+15464,31,10,Increases your hit rating by 10.
+15696,45,28,Increases spell power by 28.
+15806,38,34,Increases attack power by 34.
+15807,38,32,Increases attack power by 32.
+15715,45,25,Increases spell power by 25.
+15808,38,38,Increases attack power by 38.
+15810,38,44,Increases attack power by 44.
+15809,38,42,Increases attack power by 42.
+15811,38,46,Increases attack power by 46.
+15812,38,52,Increases attack power by 52.
+15813,38,54,Increases attack power by 54.
+15814,38,56,Increases attack power by 56.
+15816,38,62,Increases attack power by 62.
+15817,38,64,Increases attack power by 64.
+15820,38,70,Increases attack power by 70.
+15818,38,66,Increases attack power by 66.
+15821,38,72,Increases attack power by 72.
+15824,38,76,Increases attack power by 76.
+15825,38,78,Increases attack power by 78.
+15826,38,80,Increases attack power by 80.
+15828,38,84,Increases attack power by 84.
+15829,38,86,Increases attack power by 86.
+15827,38,82,Increases attack power by 82.
+15832,38,92,Increases attack power by 92.
+17367,45,32,Increases spell power by 32.
+17320,45,44,Increases spell power by 44.
+17493,45,44,Increases spell power by 44.
+18029,45,19,Increases spell power by 19.
+18030,45,20,Increases spell power by 20.
+18032,45,22,Increases spell power by 22.
+18033,45,25,Increases spell power by 25.
+18035,45,27,Increases spell power by 27.
+18036,45,29,Increases spell power by 29.
+18038,45,32,Increases spell power by 32.
+18039,45,33,Increases spell power by 33.
+18040,45,34,Increases spell power by 34.
+18041,45,35,Increases spell power by 35.
+18044,45,39,Increases spell power by 39.
+18043,45,37,Increases spell power by 37.
+18045,45,40,Increases spell power by 40.
+18049,45,26,Increases spell power by 26.
+18050,45,33,Increases spell power by 33.
+18052,45,34,Increases spell power by 34.
+18053,45,36,Increases spell power by 36.
+18054,45,37,Increases spell power by 37.
+18056,45,40,Increases spell power by 40.
+18057,45,41,Increases spell power by 41.
+18058,45,42,Increases spell power by 42.
+18060,38,200,Increases attack power by 200.
+18185,12,16,Increases defense rating by 16.
+18369,12,14,Increases defense rating by 14.
+18378,43,10,Restores 10 mana per 5 sec.
+18382,32,28,Increases your critical strike rating by 28.
+18379,43,8,Restores 8 mana per 5 sec.
+18384,32,14,Increases your critical strike rating by 14.
+20959,43,13,Restores 13 mana per 5 sec.
+21361,43,4,Restores 4 mana per 5 sec.
+21362,43,5,Restores 5 mana per 5 sec.
+21363,43,6,Restores 6 mana per 5 sec.
+21364,43,9,Restores 9 mana per 5 sec.
+21365,43,11,Restores 11 mana per 5 sec.
+21366,43,14,Restores 14 mana per 5 sec.
+21432,39,17,Increases ranged attack power by 17.
+21434,39,22,Increases ranged attack power by 22.
+21436,39,26,Increases ranged attack power by 26.
+21438,39,31,Increases ranged attack power by 31.
+21439,39,34,Increases ranged attack power by 34.
+21440,39,36,Increases ranged attack power by 36.
+21453,39,70,Increases ranged attack power by 70.
+21441,39,38,Increases ranged attack power by 38.
+21473,15,9,Increases your block rating by 9.
+21475,15,12,Increases your block rating by 12.
+21476,15,13,Increases your block rating by 13.
+21618,43,5,Restores 5 mana per 5 sec.
+21625,43,4,Restores 4 mana per 5 sec.
+21620,43,6,Restores 6 mana per 5 sec.
+21626,43,8,Restores 8 mana per 5 sec.
+21628,43,9,Restores 9 mana per 5 sec.
+21627,43,8,Restores 8 mana per 5 sec.
+21629,43,10,Restores 10 mana per 5 sec.
+21630,43,10,Restores 10 mana per 5 sec.
+21631,43,11,Restores 11 mana per 5 sec.
+21632,43,13,Restores 13 mana per 5 sec.
+21634,43,14,Restores 14 mana per 5 sec.
+21636,43,15,Restores 15 mana per 5 sec.
+21637,43,15,Restores 15 mana per 5 sec.
+21638,43,16,Restores 16 mana per 5 sec.
+21641,43,18,Restores 18 mana per 5 sec.
+21643,43,19,Restores 19 mana per 5 sec.
+21644,43,19,Restores 19 mana per 5 sec.
+22852,48,45,Increases the block value of your shield by 45.
+23203,48,30,Increases the block value of your shield by 30.
+23264,45,56,Increases spell power by 56.
+23516,48,54,Increases the block value of your shield by 54.
+23562,48,60,Increases the block value of your shield by 60.
+23727,31,8,Increases your hit rating by 8.
+23728,45,84,Increases spell power by 84.
+23729,31,16,Increases your hit rating by 16.
+23730,45,64,Increases spell power by 64.
+23731,48,39,Increases the block value of your shield by 39.
+23732,45,56,Increases spell power by 56.
+23929,45,71,Increases spell power by 71.
+24243,45,840,Increases spell power by 840.
+24595,45,24,Increases spell power by 24.
+25036,48,24,Increases the block value of your shield by 24.
+25975,47,10,Increases your spell penetration by 10.
+26142,45,53,Increases spell power by 53.
+26154,45,48,Increases spell power by 48.
+26155,45,59,Increases spell power by 59.
+26228,45,64,Increases spell power by 64.
+26158,45,60,Increases spell power by 60.
+26283,47,20,Increases your spell penetration by 20.
+26460,45,76,Increases spell power by 76.
+26395,45,72,Increases spell power by 72.
+26461,45,76,Increases spell power by 76.
+26690,45,59,Increases spell power by 59.
+26814,45,99,Increases spell power by 99.
+28112,48,42,Increases the block value of your shield by 42.
+28113,48,30,Increases the block value of your shield by 30.
+28141,45,150,Increases spell power by 150.
+28145,43,14,Restores 14 mana per 5 seconds to all party members within 30 yards.
+28155,45,160,Increases your spell power by 160.
+28152,45,160,Increases spell power by 160.
+28687,45,85,Increases spell power by 85.
+28686,45,85,Increases spell power by 85.
+28735,38,100,Increases attack power by 100.
+28693,45,95,Increases spell power by 95.
+28736,45,95,Increases spell power by 95.
+28792,45,126,Increases spell power by 126.
+28805,45,126,Increases spell power by 126.
+28799,47,25,Increases your spell penetration by 25.
+28840,38,98,Increases attack power by 98.
+28841,45,113,Increases spell power by 113.
+29369,45,71,Increases spell power by 71.
+29524,38,94,Increases attack power by 94.
+33485,38,96,Increases attack power by 96.
+33780,43,20,Restores 20 mana per 5 sec.
+33782,38,108,Increases attack power by 108.
+34495,45,159,Increases spell power by 159.
+34509,38,106,Increases attack power by 106.
+34611,45,159,Increases spell power by 159.
+34593,48,66,Increases the block value of your shield by 66.
+35075,48,75,Increases the block value of your shield by 75.
+36385,45,325,Increases spell power by 325.
+36069,38,112,Increases attack power by 112.
+36387,45,318,Increases spell power by 318.
+36409,38,150,Increases attack power by 150.
+36411,43,38,Restores 38 mana per 5 sec.
+37542,45,168,Increases spell power by 168.
+37976,38,134,Increases attack power by 134.
+39585,45,168,Increases spell power by 168.
+39602,45,168,Increases spell power by 168.
+39885,38,126,Increases attack power by 126.
+40107,45,185,Increases spell power by 185.
+40151,45,204,Increases spell power by 204.
+40226,44,28,Increases armor penetration rating by 28.
+40231,43,23,Restores 23 mana per 5 sec.
+40555,44,22,Increases armor penetration rating by 22.
+40680,44,18,Increases armor penetration rating by 18.
+40933,38,120,Increases attack power by 120.
+41973,45,199,Increases spell power by 199.
+42038,48,117,Increases the block value of your shield by 117.
+42039,38,124,Increases attack power by 124.
+42040,45,203,Increases spell power by 203.
+42056,47,23,Increases your spell penetration by 23.
+42057,45,185,Increases spell power by 185.
+42059,45,259,Increases spell power by 259.
+42060,43,29,Restores 29 mana per 5 sec.
+42061,44,48,Increases armor penetration rating by 48.
+42062,45,259,Increases spell power by 259.
+42070,45,230,Increases spell power by 230.
+42082,43,20,Restores 20 mana per 5 sec.
+42095,44,25,Increases armor penetration rating by 25.
+42107,38,102,Increases attack power by 102.
+42098,44,20,Increases armor penetration rating by 20.
+42109,44,45,Increases armor penetration rating by 45.
+42110,45,236,Increases spell power by 236.
+42111,45,236,Increases spell power by 236.
+42113,44,30,Increases armor penetration rating by 30.
+42115,43,24,Restores 24 mana per 5 sec.
+42120,45,199,Increases spell power by 199.
+42122,45,225,Increases spell power by 225.
+42124,45,194,Increases spell power by 194.
+42125,45,194,Increases spell power by 194.
+42127,45,225,Increases spell power by 225.
+42814,45,229,Increases spell power by 229.
+42157,44,50,Increases armor penetration rating by 50.
+43219,44,17,Increases armor penetration rating by 17.
+43455,45,247,Increases spell power by 247.
+43460,45,247,Increases spell power by 247.
+43901,44,7,Increases armor penetration rating by 7.
+44001,47,35,Increases your spell penetration by 35.
+43902,44,14,Increases armor penetration rating by 14.
+44071,45,221,Increases spell power by 221.
+44072,45,236,Increases spell power by 236.
+44073,45,221,Increases spell power by 221.
+44075,45,217,Increases spell power by 217.
+44077,45,216,Increases spell power by 216.
+44751,45,266,Increases spell power by 266.
+44759,45,266,Increases spell power by 266.
+44973,45,293,Increases spell power by 293.
+44974,45,292,Increases spell power by 292.
+45309,45,185,Increases spell power by 185.
+46060,47,40,Increases your spell penetration by 40.
+46632,45,176,Increases spell power by 176.
+46748,44,19,Increases armor penetration rating by 19.
+47041,44,6,Increases armor penetration rating by 6.
+48251,45,408,Increases spell power by 408.
+48049,45,60,Increases spell power by 60.
+48626,45,408,Increases spell power by 408.
+48645,48,147,Increases the block value of your shield by 147.
+49116,38,180,Increases attack power by 180.
+49955,45,66,Increases spell power by 66.
+52809,45,461,Increases spell power by 461.
+52810,45,461,Increases spell power by 461.
+54161,38,226,Increases attack power by 226.
+54192,45,520,Increases spell power by 520.
+54184,45,520,Increases spell power by 520.
+54214,45,74,Increases spell power by 74.
+56390,47,24,Increases your spell penetration by 24.
+56391,47,26,Increases your spell penetration by 26.
+64130,47,31,Increases your spell penetration by 31.
+64926,48,168,Increases the block value of your shield by 168.
+64948,48,126,Increases the block value of your shield by 126.

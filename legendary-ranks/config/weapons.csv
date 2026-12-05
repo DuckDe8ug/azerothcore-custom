@@ -1,0 +1,30 @@
+ladder,base_entry,entry_base,enabled,template,category,stat_profile,dps_premium,stat_premium,drop_spells,sockets_from_rank,socket_colors,socket_bonus,cost_mult,dps_mult_always,note
+# entry_base: rank N item = entry_base + N.  Keep these STABLE after players own items (existing items keep their entry).
+# category: melee1h melee2h caster1h caster2h ranged shield  (picks the DPS / stat budget curve from data/budgets.csv)
+# stat_profile: stat:ratio pairs. Ratios are RELATIVE STAT VALUES (str:1,sta:1,crit:0.5 = crit is half of str).
+#   keys: str agi sta int spi hit crit haste exp arp ap rap sp mp5 def dodge parry block blockvalue resil
+#   Caster categories automatically also get the weapon spell power of that ilvl (do not put sp in the profile).
+# dps_premium / stat_premium: legendary bonus on top of the median EPIC of the same ilvl and category
+#   (scaled per rank by bonus_scale in rank_tiers.csv). dps_mult_always: DPS factor applied on every rank (ammo compensation).
+# drop_spells: base-item spells NOT copied to the ranks ('|' separated). Pure stat auras are replaced by real stats.
+# sockets_from_rank + socket_colors (1 meta 2 red 4 yellow 8 blue, '|' separated) + socket_bonus (SpellItemEnchantment id)
+thunderfury,19019,98000,1,vanilla,melee1h,agi:1|sta:1.1|hit:0.6|exp:0.55,1.05,1.08,,9,2,2877,1.0,1.0,Thunderfury (1H sword) - melee/tank sword; Nature bonus damage kept
+sulfuras,17182,98020,1,vanilla,melee2h,str:1|sta:1|crit:0.6|haste:0.45,1.05,1.08,,9,2|8,3357,1.0,1.0,Sulfuras (2H mace)
+atiesh_mage,22589,98040,1,vanilla,caster2h,int:1|sta:0.9|hit:0.55|haste:0.6,1.05,1.08,23729|28141,9,2|8,3602,1.0,1.0,Atiesh mage version; party crit aura 28142 kept
+atiesh_warlock,22630,98060,1,vanilla,caster2h,int:1|sta:0.9|crit:0.6|haste:0.55,1.05,1.08,18382|28141,9,2|8,3602,1.0,1.0,Atiesh warlock version; party SP aura 28143 kept
+atiesh_priest,22631,98080,1,vanilla,caster2h,int:1|sta:0.9|spi:0.75|haste:0.55,1.05,1.08,28155,9,2|8,3602,1.0,1.0,Atiesh priest version; party aura 28144 + Karazhan portal 28148 kept
+atiesh_druid,22632,98100,1,vanilla,caster2h,int:1|sta:0.9|spi:0.7|crit:0.55,1.05,1.08,28152,9,2|8,3602,1.0,1.0,Atiesh druid version; party mp5 aura 28145 kept
+ashbringer,13262,98120,1,vanilla,melee2h,str:1|sta:1|crit:0.55|haste:0.45,1.05,1.08,,9,2|2,3357,1.0,1.0,Ashbringer (2H sword) - Fire proc 18112 and Holy bonus damage kept
+warglaive_mh,32837,98140,1,tbc,melee1h,agi:1|sta:1|hit:0.55|haste:0.5,1.05,1.08,15810,5,2,2877,0.6,1.0,Warglaive of Azzinoth main hand
+warglaive_oh,32838,98160,1,tbc,melee1h,agi:1|sta:1|crit:0.55|arp:0.45,1.05,1.08,15810,5,2,2877,0.6,1.0,Warglaive of Azzinoth off hand
+thoridal,34334,98180,1,tbc,ranged,agi:1|sta:0.7|crit:0.6|hit:0.4,1.05,1.08,15806,5,2,2877,1.0,1.25,Thori'dal - never uses ammo; dps_mult_always 1.25 stands in for the arrow DPS other bows get
+warp_slicer,30311,98200,1,tbc,melee1h,ap:2|sta:1|crit:0.6|haste:0.4,1.05,1.05,15820,5,2,2936,0.75,1.0,Kael'thas: Warp Slicer (1H sword)
+infinity_blade,30312,98220,1,tbc,melee1h,ap:2|sta:1|crit:0.6|arp:0.4,1.05,1.05,15820|36478,5,2,2936,0.75,1.0,Kael'thas: Infinity Blade (dagger) - 36478 (+5% magic dmg taken x5 stacks) dropped: raid-breaking outside the fight
+staff_of_disintegration,30313,98240,1,tbc,caster2h,int:1|sta:1|crit:0.75,1.05,1.05,36385,5,2|8,3602,0.75,1.0,Kael'thas: Staff of Disintegration
+phaseshift_bulwark,30314,98260,1,tbc,shield,sta:1.2|def:0.6|dodge:0.4,1.0,1.05,36481,5,4,2871,0.75,1.0,Kael'thas: Phaseshift Bulwark - 36481 (100k absorb every 30s) dropped
+devastation,30316,98280,1,tbc,melee2h,ap:2|sta:1|crit:0.65|haste:0.4,1.05,1.05,36409,5,2|8,3356,0.75,1.0,Kael'thas: Devastation (2H axe)
+cosmic_infuser,30317,98300,1,tbc,caster1h,int:1|sta:0.9|spi:0.7|haste:0.5,1.05,1.05,36411|36387|36488,5,4,3752,0.75,1.0,Kael'thas: Cosmic Infuser - 36488 (-50% fire/shadow dmg on heal targets) dropped
+netherstrand_longbow,30318,98320,1,tbc,ranged,agi:1|sta:0.7|crit:0.5|hit:0.4,1.05,1.05,21453,5,2,2877,0.75,1.0,Kael'thas: Netherstrand Longbow - Nether Spike ammo spell 36412 kept
+valanyr,46017,98340,1,valanyr,caster1h,int:1|sta:0.9|crit:0.65|haste:0.75,1.05,1.08,,9,,0,1.0,1.0,Val'anyr - Blessing of Ancient Kings proc kept; no sockets (stock has none)
+# shadowmourne,49623 - intentionally NOT laddered: it already is the strongest item in 3.3.5 (ilvl 284).
+# corrupted ashbringer,22691 - intentionally NOT laddered: purify it at Tirion first (wow-ashbringer quest 910001).

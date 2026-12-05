@@ -1,0 +1,33 @@
+# ---------------------------------------------------------------------------------------------------------------
+# mod_ahbot.conf  - the lines to change after copying  mod_ahbot.conf.dist -> mod_ahbot.conf
+# (file lives next to worldserver.conf, usually <install>/etc/modules/). Everything else can stay at its default.
+# Verified against azerothcore/mod-ah-bot commit c11d831 (2026-09-19) - option names come from that .conf.dist.
+# ---------------------------------------------------------------------------------------------------------------
+
+AuctionHouseBot.EnableSeller = 1
+AuctionHouseBot.EnableBuyer  = 0          # 1 = bot also bids/buys player-listed auctions (not needed for mounts)
+
+# The bot's own account + character (see README step 6). NOT an account whose name starts with "rndbot"
+# (Playerbots.RandomBotAccountPrefix) - playerbots would log that character in as a random bot.
+AuctionHouseBot.Account = 0               # <-- acore_auth.account.id of the AH account
+AuctionHouseBot.GUID    = 0               # <-- acore_characters.characters.guid of the AH character
+
+# Price source: SellPrice (our SQL sets SellPrice on the mounts so the bot's quality multipliers land on the target price)
+AuctionHouseBot.UseBuyPriceForSeller = 0
+
+# Item pool: items must be in some loot table (our SQL puts the mounts in an unused reference_loot_template entry)
+AuctionHouseBot.LootItems   = 1
+AuctionHouseBot.VendorItems = 0
+AuctionHouseBot.OtherItems  = 0           # keep 0, 1 would also sell hundreds of test/unused items
+
+# Binding filters - leave BoP OFF. The SQL turns the BoP mounts into BoE instead, so BoP raid gear stays out of the AH.
+AuctionHouseBot.No_Bind             = 1
+AuctionHouseBot.Bind_When_Picked_Up = 0
+AuctionHouseBot.Bind_When_Equipped  = 1
+AuctionHouseBot.Bind_When_Use       = 1
+
+# Never list the same item twice at once (mounts are unique: maxcount 1)
+AuctionHouseBot.DuplicatesCount = 1
+
+# Do NOT set SellerWhiteList for this setup: a non-empty whitelist makes the bot sell ONLY those items.
+AuctionHouseBot.SellerWhiteList = ""

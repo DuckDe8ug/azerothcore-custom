@@ -1,0 +1,41 @@
+entry,name,tier,tier_name,quality,quality_id,orig_bonding,orig_bonding_id,riding_or_skill,req_level,restrictions,mount_spell,verified_build,bm_min_bid_gold,ah_target_gold,bm_weight,ah_sellprice_copper,orig_sellprice_copper,db_drop_source,note
+50818,Invincible's Reins,S,Mythic,Epic,4,BoP,1,Riding 75,20,-,72286,11159,120000,150000,1,44117647,0,The Lich King (3),ICC: The Lich King (25 heroic). Drops from the Lich King in AC loot tables.
+32458,Ashes of Al'ar,S,Mythic,Epic,4,BoP,1,Riding 300,70,-,40192,12340,90000,120000,1,35294118,0,Kael'thas Sunstrider,Tempest Keep: Kael'thas Sunstrider. Flying (Outland/Northrend only).
+45693,Mimiron's Head,S,Mythic,Epic,4,BoP,1,Riding 300,70,-,63796,9767,75000,100000,1,29411765,0,Yogg-Saron (1),Ulduar: Yogg-Saron (0 keepers). Flying (Outland/Northrend only).
+21176,Black Qiraji Resonating Crystal,S,Mythic,Legendary,5,BoP,1,Riding 150,40,-,26656,12340,60000,90000,1,20454545,0,,Black Qiraji Resonating Crystal - AQ gate-opening reward (no loot-table source). Ground mount.
+49636,Reins of the Onyxian Drake,A,Legendary,Epic,4,BoP,1,Riding 300,70,-,69395,10505,45000,60000,2,17647059,0,Onyxia; Onyxia (1),Onyxia (WotLK 10/25 version). Flying.
+44168,Reins of the Time-Lost Proto-Drake,A,Legendary,Epic,4,BoP,1,Riding 300,70,-,60002,12340,40000,55000,2,16176471,0,Time-Lost Proto Drake,Time-Lost Proto-Drake - Storm Peaks rare spawn (AC loot table: 'Time-Lost Proto Drake'). Flying.
+44175,Reins of the Plagued Proto-Drake,A,Legendary,Epic,4,BoP,1,Riding 300,70,-,60021,12340,40000,55000,2,16176471,0,,Plagued Proto-Drake - raid achievement reward (not in AC loot tables; confirm source on Wowhead). Flying.
+13335,Deathcharger's Reins,A,Legendary,Epic,4,BoP,1,Riding 150,40,-,17481,12340,40000,50000,2,14705882,0,Baron Rivendare,Baron Rivendare (Stratholme). Ground. MIP rewrites price/quality of this item - re-run our SQL after MIP SQL updates.
+19902,Swift Zulian Tiger,A,Legendary,Epic,4,BoP,1,Riding 150,40,-,24252,12340,35000,45000,2,13235294,0,High Priest Thekal,High Priest Thekal (Zul'Gurub). Ground. MIP gates Zul'Gurub progression.
+19872,Swift Razzashi Raptor,A,Legendary,Epic,4,BoP,1,Riding 150,40,-,24242,12340,35000,45000,2,13235294,0,Bloodlord Mandokir,Bloodlord Mandokir (Zul'Gurub). Ground.
+32768,Reins of the Raven Lord,A,Legendary,Epic,4,BoP,1,Riding 150,40,-,41252,12340,30000,40000,2,11764706,0,Anzu,Anzu (Sethekk Halls heroic). Ground mount.
+30480,Fiery Warhorse's Reins,A,Legendary,Epic,4,BoP,1,Riding 150,40,-,36702,12340,30000,40000,2,11764706,0,Attumen the Huntsman,Attumen the Huntsman (Karazhan). Ground.
+49286,X-51 Nether-Rocket X-TREME,A,Legendary,Epic,4,none,0,Riding 300,70,-,46199,10314,25000,35000,3,10294118,0,item loot (container),X-51 Nether-Rocket X-TREME (TCG; this entry is the no-bind variant). Flying.
+45801,Reins of the Ironbound Proto-Drake,A,Legendary,Epic,4,BoP,1,Riding 300,70,-,63956,9767,30000,40000,2,11764706,0,,Ironbound Proto-Drake - Ulduar achievement reward (not in AC loot tables; confirm on Wowhead). Flying.
+45802,Reins of the Rusted Proto-Drake,B,Epic-rare,Epic,4,BoP,1,Riding 300,70,-,63963,9767,25000,32000,3,9411765,0,,Rusted Proto-Drake - Ulduar achievement reward (not in AC loot tables; confirm on Wowhead). Flying.
+43986,Reins of the Black Drake,B,Epic-rare,Epic,4,BoP,1,Riding 300,70,-,59650,12340,20000,28000,3,8235294,0,reference loot,Black Drake - Obsidian Sanctum (3 drakes up); in AC as reference loot. Flying.
+43954,Reins of the Twilight Drake,B,Epic-rare,Epic,4,BoP,1,Riding 300,70,-,59571,12340,18000,25000,3,7352941,0,Sartharion (1),Twilight Drake - Sartharion (3D). Flying.
+43952,Reins of the Azure Drake,B,Epic-rare,Epic,4,BoP,1,Riding 300,70,-,59567,12340,15000,22000,3,6470588,0,gameobject loot,"Azure Drake - Eye of Eternity (Malygos), AC gameobject loot. Flying."
+43953,Reins of the Blue Drake,B,Epic-rare,Epic,4,BoP,1,Riding 300,70,-,59568,12340,15000,22000,3,6470588,0,item loot (container),"Blue Drake - Eye of Eternity (Malygos), AC item loot. Flying."
+44160,Reins of the Red Proto-Drake,B,Epic-rare,Epic,4,BoP,1,Riding 300,70,-,59961,12340,15000,22000,3,6470588,0,,Red Proto-Drake - achievement reward (not in AC loot tables; confirm on Wowhead). Flying.
+44151,Reins of the Blue Proto-Drake,B,Epic-rare,Epic,4,BoP,1,Riding 300,70,-,59996,12340,15000,22000,3,6470588,0,Skadi the Ruthless (1),Blue Proto-Drake - Skadi the Ruthless (Utgarde Pinnacle heroic). Flying.
+44164,Reins of the Black Proto-Drake,B,Epic-rare,Epic,4,BoP,1,Riding 300,70,-,59976,12340,15000,22000,3,6470588,0,,Black Proto-Drake - achievement reward (not in AC loot tables; confirm on Wowhead). Flying.
+44178,Reins of the Albino Drake,B,Epic-rare,Epic,4,BoP,1,Riding 300,70,-,60025,12340,12000,18000,3,5294118,0,,Albino Drake - source not in AC loot tables; confirm on Wowhead. Flying.
+49284,Reins of the Swift Spectral Tiger,B,Epic-rare,Epic,4,none,0,Riding 150,40,-,42777,10314,10000,16000,4,4705882,0,item loot (container),Swift Spectral Tiger (TCG). Ground.
+49290,Magic Rooster Egg,B,Epic-rare,Epic,4,none,0,Riding 150,40,-,65917,10314,10000,16000,4,4705882,0,,Magic Rooster Egg (TCG). Ground.
+54068,Wooly White Rhino,B,Epic-rare,Epic,4,none,0,Riding 150,40,-,74918,12340,9000,14000,4,4117647,0,,"Wooly White Rhino (TCG, patch 3.3.5). Ground."
+54069,Blazing Hippogryph,B,Epic-rare,Epic,4,none,0,Riding 225,60,-,74856,11159,12000,18000,4,5294118,0,,"Blazing Hippogryph (TCG, patch 3.3.3). Flying (Outland/Northrend)."
+54811,Celestial Steed,B,Epic-rare,Epic,4,BoP,1,Riding 75,20,-,75614,11159,12000,18000,4,5294118,0,,"Celestial Steed (TCG, patch 3.3.3). Flying."
+54860,X-53 Touring Rocket,B,Epic-rare,Epic,4,BoP,1,Riding 225,60,-,75973,11159,10000,15000,4,4411765,0,,"X-53 Touring Rocket (TCG, patch 3.3.3). Flying, 2 passengers."
+30609,Swift Nether Drake,B,Epic-rare,Epic,4,BoP,1,Riding 300,70,-,37015,12340,12000,18000,3,5294118,0,,Swift Nether Drake - Arena Season 1 reward (removed). Flying. Check 'Arena' progression gating in MIP.
+46708,Deadly Gladiator's Frost Wyrm,B,Epic-rare,Epic,4,BoP,1,Riding 300,70,-,64927,10314,12000,18000,3,5294118,0,,Deadly Gladiator's Frost Wyrm - Arena Season 5 reward (removed). Flying.
+49283,Reins of the Spectral Tiger,C,Rare curio,Rare,3,none,0,Riding 75,20,-,42776,10314,2500,4000,5,2666667,0,item loot (container),Spectral Tiger (TCG). Ground.
+49282,Big Battle Bear,C,Rare curio,Epic,4,none,0,Riding 150,40,-,51412,10314,3000,5000,5,1470588,0,item loot (container),Big Battle Bear (TCG). Ground.
+37719,Swift Zhevra,C,Rare curio,Epic,4,BoP,1,Riding 150,40,-,49322,12340,3000,5000,5,1470588,0,,Swift Zhevra - promo mount. Ground.
+50250,Big Love Rocket,C,Rare curio,Epic,4,BoP,1,Riding 150,80,-,71342,11159,4000,6000,5,1764706,0,item loot (container),"Big Love Rocket (Love is in the Air, patch 3.3.2; wowhead name: X-45 Heartbreaker). Flying."
+33809,Amani War Bear,C,Rare curio,Epic,4,BoP,1,Riding 150,70,-,43688,12340,4000,6000,5,1764706,0,,Amani War Bear - Zul'Aman timed run reward. Ground.
+37012,The Horseman's Reins,C,Rare curio,Epic,4,BoP,1,Riding 75,20,-,48025,12340,4000,6000,5,1764706,0,item loot (container),The Horseman's Reins - Headless Horseman (Hallow's End). Ground.
+46109,Sea Turtle,C,Rare curio,Rare,3,BoP,1,Riding 75,0,-,64731,9767,2500,4000,5,2666667,0,gameobject loot,"Sea Turtle (Riding Turtle) - fishing drop. Water mount, ground-speed."
+41508,Mechano-hog,C,Rare curio,Epic,4,none,0,Riding 150,40,Horde only,55531,12340,2500,4000,4,1176471,12500,,"Mechano-hog (Horde, Engineering/vendor). Ground."
+44413,Mekgineer's Chopper,C,Rare curio,Epic,4,none,0,Riding 150,40,Alliance only,60424,12340,2500,4000,4,1176471,0,,Mekgineer's Chopper (Alliance). Ground.

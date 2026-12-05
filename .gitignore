@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Client patch output (generated from your server's Item.dbc)
+*.MPQ
+*.mpq
+client-patch/
+
+# Database dumps and install-script backups
+backup-*/
+*.sql.gz
+*.sql.bak
+*.dump
+*.bak
+
+# Local config / credentials (keep committed snippets)
+*.conf
+!*.conf.snippet
+!*.conf.dist
+.env
+.env.*
+*credentials*
+*password*
+*.pem
+id_rsa
+id_ed25519
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*~
+*.swp
