@@ -1,0 +1,101 @@
+#
+# mod-world-quests configuration
+# Copy to <server>/etc/modules/mod_world_quests.conf (the build installs a .conf.dist there) and edit.
+#
+
+[worldserver]
+
+########################################
+#  General
+########################################
+#    WorldQuests.Enable           - 1 = on. 0 hides every world quest from the boards (quests already in logs can still be finished).
+#    WorldQuests.AutoTurnIn       - 1 = a finished world quest pays out in the field (half a second after the objective completes).
+#                                   If the reward cannot be stored (bags full) the player turns it in at any board instead.
+#    WorldQuests.BotExtraRewards  - 1 = playerbots also get the module's extras (era materials, keystones). Native quest rewards
+#                                   (gold, Marks) always go to whoever completes the quest.
+#    WorldQuests.AnnounceOnLogin  - tell players (level 55+) how many world quests are posted today.
+
+WorldQuests.Enable = 1
+WorldQuests.AutoTurnIn = 1
+WorldQuests.BotExtraRewards = 0
+WorldQuests.AnnounceOnLogin = 1
+
+########################################
+#  Era gating (who sees Outland / Northrend bounties)
+########################################
+#    WorldQuests.Gating               - auto  = use mod-individual-progression if its quests (66001+) exist, else level
+#                                       ip    = always IP state (state N = quest 66000+N rewarded; same rule as legendary-ranks)
+#                                       level = always character level
+#    WorldQuests.Gating.OutlandState  - IP state that unlocks Outland bounties (8 = Dark Portal open)
+#    WorldQuests.Gating.NorthrendState- IP state that unlocks Northrend bounties (13 = Sunwell done / Northrend open)
+#    WorldQuests.Gating.OutlandLevel  - level used when gating is level based
+#    WorldQuests.Gating.NorthrendLevel- level used when gating is level based
+#    WorldQuests.HideLowerEras        - 1 = once a higher era is unlocked, hide the lower boards' quests (default: show all)
+
+WorldQuests.Gating = auto
+WorldQuests.Gating.OutlandState = 8
+WorldQuests.Gating.NorthrendState = 13
+WorldQuests.Gating.OutlandLevel = 60
+WorldQuests.Gating.NorthrendLevel = 68
+WorldQuests.HideLowerEras = 0
+
+########################################
+#  Daily rotation
+########################################
+#    WorldQuests.Daily.Vanilla / Outland / Northrend - quests posted per era each day (new set at the core's daily reset)
+#    WorldQuests.Daily.EmissaryZoneMin - at least this many of each era's daily quests come from this week's emissary region
+#    WorldQuests.Daily.MaxPerZone      - at most this many quests per zone per day (relaxed automatically if the pool is too small)
+
+WorldQuests.Daily.Vanilla = 6
+WorldQuests.Daily.Outland = 5
+WorldQuests.Daily.Northrend = 5
+WorldQuests.Daily.EmissaryZoneMin = 2
+WorldQuests.Daily.MaxPerZone = 2
+
+########################################
+#  Objectives
+########################################
+#    WorldQuests.Camp.GroupCredit       - 1 = camp kills of the "other" listed entries also count for group members (bots included)
+#    WorldQuests.Camp.GroupCreditRange  - yards
+#    WorldQuests.RespawnRareOnAccept    - 1 = accepting a "kill the rare" quest respawns that rare if it is dead (not for pooled rares)
+#    WorldQuests.RespawnRareCooldown    - seconds before the same quest can force a respawn again
+
+WorldQuests.Camp.GroupCredit = 1
+WorldQuests.Camp.GroupCreditRange = 74
+WorldQuests.RespawnRareOnAccept = 1
+WorldQuests.RespawnRareCooldown = 300
+
+########################################
+#  Rewards
+########################################
+#    WorldQuests.Rewards.LegendaryEraGuard - 1 = never give a legendary-ranks material before the first rank that uses it is
+#                                            reachable (reads custom_legendary_ranks.req_ip_state if that table exists)
+#    WorldQuests.Rewards.NoIpStateByLevel  - without IP: "level:state" pairs used for the material roll (highest matching level wins)
+#    WorldQuests.Keystone.Enable           - keystone rewards (needs mod-mythic-plus-classic compiled in; silently off otherwise)
+#    WorldQuests.Keystone.ChanceMultiplier - multiplies wq_quest_pool.keystone_chance / wq_emissary.keystone_chance
+#    WorldQuests.Keystone.MaxBumpLevel     - a reward never raises a key above this level (new keys start at MythicPlus.StartLevel)
+#    WorldQuests.Keystone.MinLevel         - character level needed for keystone rewards
+
+WorldQuests.Rewards.LegendaryEraGuard = 1
+WorldQuests.Rewards.NoIpStateByLevel = "61:8,70:12,71:13,80:16"
+WorldQuests.Keystone.Enable = 1
+WorldQuests.Keystone.ChanceMultiplier = 1.0
+WorldQuests.Keystone.MaxBumpLevel = 10
+WorldQuests.Keystone.MinLevel = 60
+
+########################################
+#  Black Market Fence (spends Black Market Marks, item 99100)
+########################################
+#    WorldQuests.Fence.Enable             - 1 = the Fence (NPC 900021) sells from blackmarket's custom_blackmarket_pool
+#    WorldQuests.Fence.Tiers              - which Black Market tiers the Fence may stock (S, A, B, C)
+#    WorldQuests.Fence.MarkGoldValue      - 1 Mark = this much gold; price = ceil(min_bid_gold / value)
+#    WorldQuests.Fence.ItemsPerWeek       - offers in this week's stock (new stock at the weekly reset)
+#    WorldQuests.Fence.PurchasesPerWeek   - per character (0 = unlimited); each item can be bought once per week anyway
+#    WorldQuests.Fence.SkipActiveAuctions - 1 = never stock an item that is up on the Black Market right now
+
+WorldQuests.Fence.Enable = 1
+WorldQuests.Fence.Tiers = "C,B"
+WorldQuests.Fence.MarkGoldValue = 100
+WorldQuests.Fence.ItemsPerWeek = 6
+WorldQuests.Fence.PurchasesPerWeek = 2
+WorldQuests.Fence.SkipActiveAuctions = 1

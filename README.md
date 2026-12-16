@@ -13,13 +13,14 @@ These packages were written and tested offline (SQL on MariaDB, Lua against a mo
 | [`kaelthas-weapons/`](kaelthas-weapons/) | Makes Kael'thas's seven Tempest Keep legendaries (and the longbow's ammo) permanent: no 15-minute timer, no instance-only restriction, encounter no longer destroys them. |
 | [`legendary-ranks/`](legendary-ranks/) | Legion-style rank upgrades for the legendaries, via a Keeper of Legends NPC. Ranks unlock as individual-progression marks raid bosses cleared. |
 | [`mythic-plus-classic/`](mythic-plus-classic/) | C++ module `mod-mythic-plus-classic`: Mythic+ keystones, timer, affixes and HP/damage scaling for the level 60 dungeons (BRD, LBRS/UBRS, Stratholme, Scholomance, Dire Maul), higher item level tier copies of dungeon loot, and mod-random-enchants-style stat and AP/SP-scaled proc bonuses stored per item, with an editable bonus template. |
+| [`world-quests/`](world-quests/) | C++ module `mod-world-quests`: daily World Quests (kill a rare, clear a camp, collect, defend a town) on Bounty Boards in every capital, a weekly Emissary bounty, Outland/Northrend pools unlocked by individual-progression state. Rewards gold, legendary-ranks materials of your current era, Mythic+ keystones (new key or +1 level) and Black Market Marks spent at a Black Market Fence that sells from the Black Market pool. |
 
 Each folder has its own `README.md` and `tools/install_sql.sh` (backs up the databases, then imports).
 
 ## Requirements
 
 - AzerothCore **Playerbot fork** (not stock AzerothCore) with **mod-playerbots**.
-- **mod-ale** (the current Lua scripting module) is required for the Black Market NPC and for Legendary Ranks (not for `mythic-plus-classic/`, which is a C++ module). Do not install the older **mod-eluna** alongside it.
+- **mod-ale** (the current Lua scripting module) is required for the Black Market NPC and for Legendary Ranks (not for `mythic-plus-classic/` or `world-quests/`, which are C++ modules). Do not install the older **mod-eluna** alongside it.
 - **mod-ah-bot** is required only for the auction-house half of the Black Market package. The NPC works without it.
 - **mod-individual-progression** is assumed for era gating on the rank system (the script can fall back to level checks if IP is absent).
 
@@ -30,6 +31,7 @@ Each folder has its own `README.md` and `tools/install_sql.sh` (backs up the dat
 3. **`blackmarket/`** and **`ashbringer/`** — independent of each other and of the rank system. Either order is fine.
 4. **`legendary-ranks/`** last. If you already imported `ashbringer/` with `--with-stats`, run `legendary-ranks/optional/restore_stock_ashbringer_stats.sql` first so Ashbringer uses the full rank ladder instead of jumping to the top.
 5. **`mythic-plus-classic/`** - independent of the others (own ID ranges: item 99000, NPCs 900010-900012, tier items 1000000+). Unlike the Lua packages it is a C++ module, so it needs a rebuild of the worldserver.
+6. **`world-quests/`** after the others (C++ module `mod-world-quests`, needs a rebuild). It uses the other packages when they are present: legendary-ranks materials (with an era guard read from `custom_legendary_ranks`), mythic-plus-classic keystones and the Black Market pool, but it works with any subset of them. Own ID ranges: quests 911100-911399, NPCs 900020/900021 and 900050-900059, board object 900020, item 99100 (Black Market Mark), npc_text 900020-900022. **It needs the updated `mythic-plus-classic/mod-mythic-plus-classic/src/MythicPlusMgr.cpp`** (new keystone API) for keystone rewards, so rebuild both modules together.
 
 After each SQL import, restart the worldserver. For item tooltip or icon changes, also delete the client's `Cache` (and `Cache/WDB`) folder.
 
@@ -42,6 +44,6 @@ Research clones of AzerothCore, mod-playerbots, and related databases were kept 
 ## Safety notes (from the package READMEs)
 
 - Mounts sold on the AH are switched to bind-on-equip so mod-ah-bot can list them.
-- Playerbots do not bid on the Black Market or use the rank-up NPC.
+- Playerbots do not bid on the Black Market or use the rank-up NPC. They can take and help with world quests (real quests) but get only the native gold and Mark rewards.
 - After updating mod-individual-progression, re-run `blackmarket/sql/world/10_ahbot_rare_mounts.sql` (it is safe to run again).
 - Legendary rank icons need the client patch described above; without it the new items work in combat but show as a red question mark.

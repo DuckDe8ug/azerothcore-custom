@@ -237,6 +237,19 @@ see them:
 
 Slots: 0 head, 2 shoulders, 4 chest, 9 hands, 15 main hand, 16 off hand, 17 ranged, 23–38 backpack.
 
+## API for other modules
+
+`mod-world-quests` (the `world-quests/` package in this repo) uses one C function exported from `src/MythicPlusMgr.cpp`:
+
+```cpp
+extern "C" int MythicPlusApi_GrantOrBumpKey(Player* player, uint8 maxBumpLevel, char* out, size_t outLen);
+// 0 = nothing changed (module disabled, bot, key already at the cap)
+// 1 = new keystone created at MythicPlus.StartLevel
+// 2 = existing keystone raised by one level (never above maxBumpLevel or MythicPlus.MaxLevel)
+```
+
+It goes through the normal key cache and the `mythic_plus_keystone` table, so nothing is overwritten later. It also hands out the keystone token item. Call it from the player's own map or session thread, the same rule as the rest of the keystone code. Callers should declare it `__attribute__((weak))` so they still link when this module is absent.
+
 ## Configuration
 
 All options are documented in `conf/mod_mythic_plus_classic.conf.dist`. Main ones: scaling per level, timer

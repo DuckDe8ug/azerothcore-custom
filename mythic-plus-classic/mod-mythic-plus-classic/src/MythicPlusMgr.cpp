@@ -25,6 +25,7 @@
 #include "WorldSession.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <sstream>
 
 using namespace MythicPlus;
@@ -1306,4 +1307,47 @@ Item* Mgr::GiveTierItem(Player* player, uint32 baseEntry, uint8 tier, uint8 keyL
     }
     delete item;
     return nullptr;
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Cross-module API (used by mod-world-quests, optional for anything else).
+// C linkage so another module can reference it weakly and still link when this module is absent.
+// Returns 0 = nothing changed (disabled, bot, already at cap), 1 = new keystone created at
+// MythicPlus.StartLevel, 2 = existing keystone raised by one level (never above maxBumpLevel or
+// MythicPlus.MaxLevel). 'out' receives a short human readable description (may be null).
+// Must be called from the player's map/session thread (same rule as the rest of the keystone API).
+// ---------------------------------------------------------------------------------------------
+extern "C" int MythicPlusApi_GrantOrBumpKey(Player* player, uint8 maxBumpLevel, char* out, size_t outLen)
+{
+    using namespace MythicPlus;
+    auto write = [&](std::string const& s)
+    {
+        if (out && outLen)
+        {
+            size_t n = std::min(outLen - 1, s.size());
+            std::memcpy(out, s.data(), n);
+            out[n] = 0;
+        }
+    };
+    write("");
+    if (!player || !sMythicPlus->_enabled || Mgr::IsBot(player))
+        return 0;
+    Keystone key = sMythicPlus->GetKeystone(player);
+    if (!key.Valid())
+    {
+        Keystone k = sMythicPlus->CreateNewKeystone(sMythicPlus->_startLevel);
+        if (!k.Valid())
+            return 0;
+        sMythicPlus->SetKeystone(player, k);
+        write(sMythicPlus->KeystoneText(k));
+        return 1;
+    }
+    uint8 cap = std::min<uint8>(maxBumpLevel ? maxBumpLevel : sMythicPlus->_maxLevel, sMythicPlus->_maxLevel);
+    if (key.level >= cap)
+        return 0;
+    key.level = uint8(key.level + 1);
+    sMythicPlus->SetKeystone(player, key);
+    write(sMythicPlus->KeystoneText(key));
+    return 2;
 }
