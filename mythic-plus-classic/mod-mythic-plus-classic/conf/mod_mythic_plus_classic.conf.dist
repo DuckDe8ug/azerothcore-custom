@@ -1,0 +1,106 @@
+#
+# mod-mythic-plus-classic configuration
+# Copy to <server>/etc/modules/mod_mythic_plus_classic.conf (the build installs a .conf.dist there) and edit.
+#
+
+[worldserver]
+
+########################################
+#  General
+########################################
+#    MythicPlus.Enable                  - 1 = on, 0 = off (bonus procs on existing items keep working only while on)
+#    MythicPlus.AnnounceOnLogin         - show your keystone on login
+#    MythicPlus.CountdownSeconds        - countdown after activating a key
+#    MythicPlus.StartLevel              - level of the first key the Keystone Keeper hands out
+#    MythicPlus.MaxLevel                - highest key level
+#    MythicPlus.DeathPenaltySeconds     - added to the timer for every player/bot death
+#    MythicPlus.RequireFreshInstance    - 1 = the key must be started before any enemy in the instance has died
+#    MythicPlus.RequireGroupLeader      - 1 = only the group leader may start a key
+#    MythicPlus.AbandonWhenEmptySeconds - abandon the run when no human player has been inside for this long (0 = never)
+#    MythicPlus.RandomizeDungeonOnComplete - 1 = the new key after a run points to a random other dungeon
+#    MythicPlus.DowngradeOnOvertime     - levels lost when the end boss dies after the timer
+#    MythicPlus.DowngradeOnAbandon      - levels lost when a running key is abandoned / the instance is reset
+#    MythicPlus.UpgradeTwoWithinPercent - finish within this % of the timer for +2 (default 80)
+#    MythicPlus.UpgradeThreeWithinPercent - finish within this % of the timer for +3 (default 60)
+#    MythicPlus.AllowReroll             - Keystone Keeper may send the key to another dungeon (costs 1 level)
+#    MythicPlus.AffixWeekOffset         - shift the weekly rotation (0..9) if you want a different week now
+#    MythicPlus.ForceAffixes            - comma list of affix ids to always use instead of the rotation, e.g. "2,7,8" (empty = rotation)
+
+MythicPlus.Enable = 1
+MythicPlus.AnnounceOnLogin = 1
+MythicPlus.CountdownSeconds = 10
+MythicPlus.StartLevel = 2
+MythicPlus.MaxLevel = 30
+MythicPlus.DeathPenaltySeconds = 5
+MythicPlus.RequireFreshInstance = 1
+MythicPlus.RequireGroupLeader = 0
+MythicPlus.AbandonWhenEmptySeconds = 300
+MythicPlus.RandomizeDungeonOnComplete = 1
+MythicPlus.DowngradeOnOvertime = 1
+MythicPlus.DowngradeOnAbandon = 1
+MythicPlus.UpgradeTwoWithinPercent = 80
+MythicPlus.UpgradeThreeWithinPercent = 60
+MythicPlus.AllowReroll = 1
+MythicPlus.AffixWeekOffset = 0
+MythicPlus.ForceAffixes = ""
+
+########################################
+#  Creature scaling
+########################################
+#  multiplier(level) = Base * (1 + PerLevel)^(min(level,10) - 1) * (1 + PerLevelAbove10)^(level - 10)
+#  +2 = x1.08, +5 = x1.36, +10 = x2.00, +15 = x3.22, +20 = x5.19 (with the defaults)
+#  Fortified / Tyrannical multiply on top (see world.mythic_plus_affixes).
+#  Base*Multiplier is handy if your bots outgear the content: e.g. 1.3 makes even a +2 noticeably harder.
+
+MythicPlus.Scaling.BaseHealthMultiplier = 1.0
+MythicPlus.Scaling.BaseDamageMultiplier = 1.0
+MythicPlus.Scaling.HealthPerLevel = 0.08
+MythicPlus.Scaling.HealthPerLevelAbove10 = 0.10
+MythicPlus.Scaling.DamagePerLevel = 0.08
+MythicPlus.Scaling.DamagePerLevelAbove10 = 0.10
+MythicPlus.Scaling.MaxMultiplier = 40.0
+
+########################################
+#  End-of-run loot (tiered item copies, see world.mythic_plus_loot_tiers)
+########################################
+#    MythicPlus.Loot.ItemsPerPlayer            - items per human player for a timed run
+#    MythicPlus.Loot.ExtraItemsWhenUpgradedBy2 - extra items when the key went up by 2 or 3
+#    MythicPlus.Loot.ItemsWhenOvertime         - items when the end boss died after the timer (0 = none)
+#    MythicPlus.Loot.BotsReceiveLoot           - 1 = playerbots get chest items too (they will equip them)
+#    MythicPlus.Loot.MailIfBagsFull            - mail the item when bags are full (otherwise it is lost)
+
+MythicPlus.Loot.ItemsPerPlayer = 1
+MythicPlus.Loot.ExtraItemsWhenUpgradedBy2 = 1
+MythicPlus.Loot.ItemsWhenOvertime = 1
+MythicPlus.Loot.BotsReceiveLoot = 0
+MythicPlus.Loot.MailIfBagsFull = 1
+
+########################################
+#  Random bonuses (world.mythic_plus_bonus_pool)
+########################################
+#    MythicPlus.Bonus.Enable               - master switch for rolling AND for procs
+#    MythicPlus.Bonus.MaxPerItem           - how many bonuses one item can roll
+#    MythicPlus.Bonus.MaxProcsPerItem      - of which at most this many can be procs
+#    MythicPlus.Bonus.ChanceBase           - % chance for the first bonus on a Mythic+ reward ...
+#    MythicPlus.Bonus.ChancePerKeyLevel    - ... plus this much per key level (2nd bonus: half of that)
+#    MythicPlus.Bonus.RollOnAnyLoot        - 1 = every looted / crafted / quest-reward weapon or armor piece can roll (mod-random-enchants style)
+#    MythicPlus.Bonus.AnyLootChance        - % chance used by RollOnAnyLoot
+#    MythicPlus.Bonus.ExplicitItemsRollAnywhere - 1 = items listed in bonus_pool.item_entries (e.g. Icebane Pauldrons) can roll their bonus
+#                                           when obtained anywhere (crafted, looted, quest), not only from Mythic+
+#    MythicPlus.Bonus.ExplicitItemsChance  - % chance for that
+#    MythicPlus.Bonus.AnnounceProcs        - 1 = chat line every time a proc fires (debugging)
+#    MythicPlus.Bonus.StatEnchantSlots     - enchant slots used for stat bonuses, in order of preference.
+#                                           7,8 = PROP_ENCHANTMENT_SLOT_0/1 (free on items without "of the X"), 5 = BONUS (socket bonus) slot.
+#                                           0 (permanent enchant) and 1 (temporary) are never used, so normal enchanting still works.
+
+MythicPlus.Bonus.Enable = 1
+MythicPlus.Bonus.MaxPerItem = 2
+MythicPlus.Bonus.MaxProcsPerItem = 1
+MythicPlus.Bonus.ChanceBase = 35
+MythicPlus.Bonus.ChancePerKeyLevel = 3
+MythicPlus.Bonus.RollOnAnyLoot = 0
+MythicPlus.Bonus.AnyLootChance = 10
+MythicPlus.Bonus.ExplicitItemsRollAnywhere = 1
+MythicPlus.Bonus.ExplicitItemsChance = 50
+MythicPlus.Bonus.AnnounceProcs = 0
+MythicPlus.Bonus.StatEnchantSlots = "7,8,5"

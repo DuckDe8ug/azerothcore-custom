@@ -1,0 +1,370 @@
+/*
+ * mod-mythic-plus-classic - Mythic+ keystones, affixes, scaled loot and random proc bonuses
+ * for level 60 Classic dungeons on AzerothCore 3.3.5a (Playerbot fork, mod-playerbots, mod-individual-progression).
+ *
+ * Threading model (important if you edit this):
+ *  - All creature / player game-state changes for a run happen in the run's own map thread
+ *    (AllMapScript::OnMapUpdate, UnitScript hooks and OnUnitDeath all run there).
+ *  - Chat commands, gossip and item use only *request* things (start / abandon); the map thread does the work.
+ *  - MythicPlusMgr::Lock() is a recursive mutex guarding the run registry and run fields.
+ */
+#ifndef MOD_MYTHIC_PLUS_CLASSIC_H
+#define MOD_MYTHIC_PLUS_CLASSIC_H
+
+#include "Define.h"
+#include "ObjectGuid.h"
+#include "Position.h"
+#include <map>
+#include <memory>
+#include <mutex>
+#include <shared_mutex>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+class Creature;
+class Item;
+class Map;
+class Player;
+class Unit;
+class SpellInfo;
+struct ItemTemplate;
+
+namespace MythicPlus
+{
+    // ---- fixed IDs (change them here AND in the SQL if they collide with something on your server) ----
+    constexpr uint32 ITEM_KEYSTONE        = 99000;   // "Mythic Keystone" token (the real key data lives in characters.mythic_plus_keystone)
+    constexpr uint32 NPC_KEYSTONE_KEEPER  = 900010;  // gossip NPC
+    constexpr uint32 NPC_SANGUINE_ICHOR   = 900011;  // Sanguine affix pool marker
+    constexpr uint32 NPC_EXPLOSIVE_ORB    = 900012;  // Explosive affix orb
+    constexpr uint32 NPC_TEXT_KEEPER      = 900010;
+    constexpr uint32 TIER_ITEM_BASE       = 1000000; // tier copy entry = 1000000 + base_entry * 10 + tier
+    constexpr uint32 SPELL_DUMMY_VISUAL   = 36177;   // harmless "Dummy" spell referenced by the keystone item (never cast)
+
+    enum AffixId : uint32
+    {
+        AFFIX_FORTIFIED  = 1,
+        AFFIX_TYRANNICAL = 2,
+        AFFIX_BOLSTERING = 3,
+        AFFIX_RAGING     = 4,
+        AFFIX_SANGUINE   = 5,
+        AFFIX_BURSTING   = 6,
+        AFFIX_EXPLOSIVE  = 7,
+        AFFIX_GRIEVOUS   = 8,
+        AFFIX_QUAKING    = 9,
+    };
+
+    enum BonusType : uint8
+    {
+        BONUS_STAT_ENCHANT        = 1, // a real SpellItemEnchantment id written into a free enchant slot (tooltip works natively)
+        BONUS_PROC_ON_HIT_TAKEN   = 2, // when the wearer is damaged: cast spell_id (target 0 = on self/around self, 1 = on the attacker)
+        BONUS_PROC_ON_SPELL_CAST  = 3, // when the wearer finishes casting a harmful spell on a unit: cast spell_id at that target
+        BONUS_PROC_EXTRA_SWING    = 4, // melee auto-attack hit: one extra auto-attack (like Hand of Justice / Sword Specialization)
+        BONUS_PROC_DOUBLE_SPECIAL = 5, // melee special attack (Mortal Strike, Sinister Strike...): damage * (1 + coefficient)
+        BONUS_PROC_ON_MELEE_HIT   = 6, // melee auto-attack hit: cast spell_id (target 0 = self, 1 = the victim)
+        BONUS_TYPE_MAX
+    };
+
+    enum ScalingStat : uint8
+    {
+        SCALE_NONE = 0,
+        SCALE_AP   = 1, // melee attack power
+        SCALE_SP   = 2, // spell power (school of the proc spell)
+        SCALE_BEST = 3, // max(AP, SP)
+        SCALE_RAP  = 4, // ranged attack power
+    };
+
+    struct Dungeon
+    {
+        uint32 id = 0;
+        std::string name;
+        uint32 mapId = 0;
+        uint32 endBossEntry = 0;
+        uint32 timerSec = 1800;
+        std::set<uint32> bosses;
+        std::vector<uint32> lootPool; // base item entries
+        bool enabled = true;
+    };
+
+    struct Affix
+    {
+        uint32 id = 0;
+        std::string name;
+        std::string description;
+        uint8 minLevel = 2;
+        bool enabled = true;
+        float p1 = 0.f, p2 = 0.f, p3 = 0.f;
+        uint32 spellId = 0;
+    };
+
+    struct LootTier
+    {
+        uint8 tier = 0;
+        uint8 minKey = 0;
+        int32 ilvlAdd = 0;
+        float statMult = 1.f;
+    };
+
+    struct Bonus
+    {
+        uint32 id = 0;
+        std::string name;
+        std::string description;
+        uint8 type = 0;
+        uint32 spellId = 0;
+        uint32 enchantId = 0;
+        float chance = 0.f;      // percent
+        uint32 icdMs = 0;
+        uint8 scaling = SCALE_NONE;
+        float coefficient = 0.f;
+        int32 flatValue = 0;
+        uint8 bpEffect = 0;      // which spell effect gets the computed value (0..2)
+        uint8 target = 0;        // 0 self, 1 enemy
+        int32 itemClass = -1;    // -1 any
+        uint32 subclassMask = 0; // 0 any, else bit (1 << subclass)
+        uint32 invTypeMask = 0;  // 0 any, else bit (1 << InventoryType)
+        std::set<uint32> itemEntries; // non-empty: ONLY these base entries (and their tier copies) can roll it
+        uint8 minKeyLevel = 0;
+        uint32 weight = 100;
+        bool enabled = true;
+
+        bool IsProc() const { return type >= BONUS_PROC_ON_HIT_TAKEN && type < BONUS_TYPE_MAX; }
+    };
+
+    struct ItemBonus
+    {
+        uint32 bonusId = 0;
+        uint8 enchantSlot = 255; // 255 = no enchant slot used (proc-only)
+    };
+
+    struct Keystone
+    {
+        uint32 dungeonId = 0;
+        uint8 level = 0;
+        bool Valid() const { return dungeonId != 0 && level >= 2; }
+    };
+
+    enum RunStatus : uint8
+    {
+        RUN_COUNTDOWN = 0,
+        RUN_ACTIVE    = 1,
+        RUN_FINISHED  = 2,
+    };
+
+    enum RunResult : uint8
+    {
+        RESULT_NONE      = 0,
+        RESULT_TIMED     = 1,
+        RESULT_OVERTIME  = 2,
+        RESULT_ABANDONED = 3,
+    };
+
+    struct CreatureState
+    {
+        uint32 baseHealth = 0;   // max health before any Mythic+ scaling
+        float hpMult = 1.f;
+        float dmgMult = 1.f;
+        uint8 bolster = 0;
+        bool enraged = false;
+        bool boss = false;
+    };
+
+    struct TimedObject
+    {
+        ObjectGuid guid;
+        int32 timerMs = 0;   // fuse (orb) or tick timer (ichor)
+        int32 lifeMs = 0;
+        Position pos;
+    };
+
+    struct Run
+    {
+        uint32 instanceId = 0;
+        uint32 mapId = 0;
+        Dungeon const* dungeon = nullptr;
+        uint8 level = 2;
+        std::vector<uint32> affixes;
+        ObjectGuid ownerGuid;
+        std::string ownerName;
+        RunStatus status = RUN_COUNTDOWN;
+        int32 countdownMs = 10000;
+        uint32 elapsedMs = 0;
+        uint32 penaltyMs = 0;
+        uint32 deaths = 0;
+        uint32 timeLimitMs = 0;
+        uint32 bossesKilled = 0;
+        bool overtimeAnnounced = false;
+        bool abandonRequested = false;
+        bool forceComplete = false;
+        uint32 emptyMs = 0;
+        uint32 announceMs = 0;
+        uint32 grievousMs = 0;
+        uint32 quakeMs = 0;
+        uint32 explosiveMs = 0;
+        uint32 lastCountdownShown = 0;
+        uint64 startUnix = 0;
+        float hpMult = 1.f;
+        float dmgMult = 1.f;
+        std::unordered_map<ObjectGuid, CreatureState> creatures;
+        std::vector<ObjectGuid> pendingScale;
+        std::vector<TimedObject> orbs;
+        std::vector<TimedObject> pools;
+        std::unordered_map<ObjectGuid, uint8> grievousStacks;
+
+        bool HasAffix(uint32 a) const;
+        uint32 TotalElapsedMs() const { return elapsedMs + penaltyMs; }
+    };
+
+    class Mgr
+    {
+    public:
+        static Mgr* instance();
+
+        // ---------- config / data ----------
+        void LoadConfig();
+        void LoadData();               // world tables (dungeons, affixes, rotation, tiers, loot pool, bonus pool)
+        void LoadItemBonuses();        // characters.mythic_item_bonus -> memory
+        bool Enabled() const { return _enabled; }
+
+        // ---------- lookups ----------
+        Dungeon const* GetDungeon(uint32 id) const;
+        std::vector<Dungeon const*> GetDungeonsForMap(uint32 mapId) const;
+        bool IsMythicMap(uint32 mapId) const;
+        Affix const* GetAffix(uint32 id) const;
+        Bonus const* GetBonus(uint32 id) const;
+        std::vector<uint32> GetAffixesForLevel(uint8 level) const;
+        std::string AffixNames(std::vector<uint32> const& ids) const;
+        LootTier const* GetTierForLevel(uint8 level) const;
+        static uint32 TierEntry(uint32 baseEntry, uint8 tier) { return TIER_ITEM_BASE + baseEntry * 10 + tier; }
+        static uint32 BaseEntryOf(uint32 entry);
+        float HealthMultiplier(uint8 level) const;
+        float DamageMultiplier(uint8 level) const;
+
+        // ---------- keystones ----------
+        Keystone GetKeystone(Player* player);
+        void SetKeystone(Player* player, Keystone const& key);
+        void SetKeystone(ObjectGuid guid, Keystone const& key);
+        void ClearKeystoneCache(ObjectGuid guid);
+        Keystone CreateNewKeystone(uint8 level, uint32 excludeDungeon = 0) const;
+        void EnsureKeystoneToken(Player* player);
+        std::string KeystoneText(Keystone const& key) const;
+
+        // ---------- runs ----------
+        std::recursive_mutex& Lock() { return _runLock; }
+        Run* GetRun(uint32 instanceId);           // caller must hold Lock() unless in the run's map thread
+        Run* GetRunForUnit(Unit const* unit);
+        bool RequestStart(Player* player, std::string& error);
+        bool RequestAbandon(Player* player, std::string& error);
+        bool ForceComplete(Player* player);
+        void MarkTainted(uint32 instanceId) { std::lock_guard<std::recursive_mutex> g(_runLock); _tainted.insert(instanceId); }
+        bool IsTainted(uint32 instanceId) { std::lock_guard<std::recursive_mutex> g(_runLock); return _tainted.count(instanceId) != 0; }
+        void ClearTaint(uint32 instanceId) { std::lock_guard<std::recursive_mutex> g(_runLock); _tainted.erase(instanceId); }
+
+        void UpdateMap(Map* map, uint32 diff);    // map thread
+        void OnMapDestroyed(Map* map);            // map thread
+        void OnCreatureAdded(Creature* creature); // map thread
+        void OnUnitDied(Unit* unit, Unit* killer);// map thread
+        void ModifyDamageDealt(Unit* target, Unit* attacker, uint32& damage);
+        void SetForcedAffixes(std::vector<uint32> const& ids) { _forcedAffixes = ids; }
+
+        // ---------- bonuses ----------
+        std::vector<ItemBonus> GetItemBonuses(uint32 itemGuidLow);
+        bool AddBonusToItem(Player* owner, Item* item, Bonus const* bonus, bool announce);
+        void ClearItemBonuses(Player* owner, Item* item);
+        enum RollMode : uint8 { ROLL_MYTHIC = 0, ROLL_EXPLICIT = 1, ROLL_ANY_LOOT = 2 };
+        uint32 RollBonuses(Player* owner, Item* item, uint8 keyLevel, RollMode mode);
+        void OnItemObtained(Player* player, Item* item);
+        void GiveTestKit(Player* player);
+        std::string DescribeBonus(Bonus const* bonus, Player* forPlayer) const;
+        void HandleProcHitTaken(Player* victim, Unit* attacker, uint32 damage);
+        void HandleProcSpellCast(Player* caster, Unit* target, SpellInfo const* spellInfo);
+        void HandleProcMeleeHit(Player* attacker, Unit* victim, uint32 damage);
+        void HandleProcSpecial(Player* attacker, Unit* victim, int32& damage, SpellInfo const* spellInfo);
+        bool IsProcSpell(uint32 spellId) const { return _procSpells.count(spellId) != 0; }
+
+        // ---------- rewards ----------
+        Item* GiveTierItem(Player* player, uint32 baseEntry, uint8 tier, uint8 keyLevel, bool rollBonus);
+
+        static bool IsBot(Player const* player);
+        static void Announce(Map* map, std::string const& text, bool center);
+
+        // config values (public for scripts)
+        bool _enabled = true;
+        bool _announceLogin = true;
+        uint32 _countdownSec = 10;
+        uint8 _startLevel = 2;
+        uint8 _maxLevel = 30;
+        uint32 _deathPenaltySec = 5;
+        bool _requireFreshInstance = true;
+        bool _requireGroupLeader = false;
+        uint32 _abandonEmptySec = 300;
+        bool _randomizeDungeon = true;
+        int32 _downgradeOnOvertime = 1;
+        int32 _downgradeOnAbandon = 1;
+        uint32 _upgradeTwoPct = 80;   // finish within 80% of the timer -> +2
+        uint32 _upgradeThreePct = 60; // within 60% -> +3
+        bool _allowReroll = true;
+        float _hpPerLevel = 0.08f, _hpPerLevelHigh = 0.10f;
+        float _dmgPerLevel = 0.08f, _dmgPerLevelHigh = 0.10f;
+        float _hpBase = 1.f, _dmgBase = 1.f;
+        float _maxMult = 40.f;
+        uint32 _itemsPerPlayer = 1;
+        uint32 _bonusItemsForPlus2 = 1;
+        uint32 _overtimeItems = 1;
+        bool _botsGetLoot = false;
+        bool _mailIfBagsFull = true;
+        bool _bonusEnabled = true;
+        uint32 _bonusMaxPerItem = 2;
+        uint32 _bonusMaxProcs = 1;
+        float _bonusChanceBase = 35.f;
+        float _bonusChancePerLevel = 3.f;
+        bool _bonusOnAnyLoot = false;       // roll on every looted/crafted/quest item (like mod-random-enchants)
+        float _bonusAnyLootChance = 10.f;
+        bool _bonusExplicitAnywhere = true; // items listed in bonus_pool.item_entries roll even outside Mythic+
+        float _bonusExplicitChance = 50.f;
+        bool _announceProcs = false;
+        std::vector<uint8> _statSlots;      // enchant slots for stat bonuses
+        uint32 _weekOffset = 0;
+
+    private:
+        void StartRun(Map* map, Run* run);
+        void ScaleCreature(Run* run, Creature* creature);
+        void FinishRun(Map* map, Run* run, RunResult result);
+        void TickAffixes(Map* map, Run* run, uint32 diff);
+        void ApplyBolster(Map* map, Run* run, Creature* dead);
+        void SpawnSanguine(Run* run, Creature* dead);
+        void ApplyBursting(Map* map, Run* run);
+        void SpawnExplosiveOrb(Map* map, Run* run);
+        void GiveRewards(Map* map, Run* run, RunResult result, int32 keyChange);
+        bool CanStartIn(Player* player, Dungeon const* dungeon, std::string& error);
+        uint32 ComputeBpValue(Player* player, Bonus const* bonus) const;
+        bool CheckIcd(Player* player, Bonus const* bonus);
+        std::vector<Bonus const*> ActiveProcs(Player* player, uint8 type, bool weaponsOnly);
+        void SaveRunLog(Run* run, RunResult result, int32 keyChange, std::string const& members);
+
+        std::unordered_map<uint32, Dungeon> _dungeons;
+        std::unordered_map<uint32, Affix> _affixes;
+        std::vector<std::vector<uint32>> _rotation;
+        std::vector<LootTier> _tiers;
+        std::unordered_map<uint32, Bonus> _bonuses;
+        std::set<uint32> _procSpells;
+        std::vector<uint32> _forcedAffixes;
+
+        std::recursive_mutex _runLock;
+        std::unordered_map<uint32, std::unique_ptr<Run>> _runs;
+        std::set<uint32> _tainted;
+
+        std::mutex _keyLock;
+        std::unordered_map<uint32, Keystone> _keys; // by character guid low
+
+        std::shared_mutex _bonusLock;
+        std::unordered_map<uint32, std::vector<ItemBonus>> _itemBonuses; // by item guid low
+        std::mutex _icdLock;
+        std::unordered_map<uint64, uint32> _icd; // (player low << 32 | bonus id) -> game ms when ready
+    };
+}
+
+#define sMythicPlus MythicPlus::Mgr::instance()
+
+#endif

@@ -12,13 +12,14 @@ These packages were written and tested offline (SQL on MariaDB, Lua against a mo
 | [`ashbringer/`](ashbringer/) | Tirion Fordring quest that trades the Corrupted Ashbringer for the pure orange Ashbringer, plus an optional stat rescale and a stats-editing guide. |
 | [`kaelthas-weapons/`](kaelthas-weapons/) | Makes Kael'thas's seven Tempest Keep legendaries (and the longbow's ammo) permanent: no 15-minute timer, no instance-only restriction, encounter no longer destroys them. |
 | [`legendary-ranks/`](legendary-ranks/) | Legion-style rank upgrades for the legendaries, via a Keeper of Legends NPC. Ranks unlock as individual-progression marks raid bosses cleared. |
+| [`mythic-plus-classic/`](mythic-plus-classic/) | C++ module `mod-mythic-plus-classic`: Mythic+ keystones, timer, affixes and HP/damage scaling for the level 60 dungeons (BRD, LBRS/UBRS, Stratholme, Scholomance, Dire Maul), higher item level tier copies of dungeon loot, and mod-random-enchants-style stat and AP/SP-scaled proc bonuses stored per item, with an editable bonus template. |
 
 Each folder has its own `README.md` and `tools/install_sql.sh` (backs up the databases, then imports).
 
 ## Requirements
 
 - AzerothCore **Playerbot fork** (not stock AzerothCore) with **mod-playerbots**.
-- **mod-ale** (the current Lua scripting module) is required for the Black Market NPC and for Legendary Ranks. Do not install the older **mod-eluna** alongside it.
+- **mod-ale** (the current Lua scripting module) is required for the Black Market NPC and for Legendary Ranks (not for `mythic-plus-classic/`, which is a C++ module). Do not install the older **mod-eluna** alongside it.
 - **mod-ah-bot** is required only for the auction-house half of the Black Market package. The NPC works without it.
 - **mod-individual-progression** is assumed for era gating on the rank system (the script can fall back to level checks if IP is absent).
 
@@ -28,6 +29,7 @@ Each folder has its own `README.md` and `tools/install_sql.sh` (backs up the dat
 2. **`kaelthas-weapons/`** — install this *before* legendary ranks. The rank system upgrades those weapons; if they still expire, you cannot keep or upgrade them.
 3. **`blackmarket/`** and **`ashbringer/`** — independent of each other and of the rank system. Either order is fine.
 4. **`legendary-ranks/`** last. If you already imported `ashbringer/` with `--with-stats`, run `legendary-ranks/optional/restore_stock_ashbringer_stats.sql` first so Ashbringer uses the full rank ladder instead of jumping to the top.
+5. **`mythic-plus-classic/`** - independent of the others (own ID ranges: item 99000, NPCs 900010-900012, tier items 1000000+). Unlike the Lua packages it is a C++ module, so it needs a rebuild of the worldserver.
 
 After each SQL import, restart the worldserver. For item tooltip or icon changes, also delete the client's `Cache` (and `Cache/WDB`) folder.
 
