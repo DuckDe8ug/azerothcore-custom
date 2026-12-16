@@ -35,3 +35,11 @@ CREATE TABLE IF NOT EXISTS `mythic_item_bonus` (
   `created`      INT UNSIGNED     NOT NULL DEFAULT 0,
   PRIMARY KEY (`item_guid`, `bonus_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='mod-mythic-plus-classic: random bonuses per item';
+
+CREATE TABLE IF NOT EXISTS `mythic_plus_raid_level` (
+  `guid`        INT UNSIGNED     NOT NULL COMMENT 'characters.guid',
+  `level`       TINYINT UNSIGNED NOT NULL DEFAULT 2 COMMENT 'raid level this character starts Mythic+ raids at (as raid leader)',
+  `best_level`  TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'highest raid level completed in time; level may be set up to best_level + 1',
+  `updated`     INT UNSIGNED     NOT NULL DEFAULT 0 COMMENT 'unix time',
+  PRIMARY KEY (`guid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='mod-mythic-plus-classic: Mythic+ raid level per character';

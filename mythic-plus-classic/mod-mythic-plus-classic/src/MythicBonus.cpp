@@ -63,7 +63,7 @@ std::string Mgr::DescribeBonus(Bonus const* b, Player* forPlayer) const
             o << ", " << (b->icdMs / 1000.f) << "s cd";
         o << ")";
         if (forPlayer && b->type != BONUS_PROC_EXTRA_SWING && b->type != BONUS_PROC_DOUBLE_SPECIAL && (b->scaling != SCALE_NONE || b->flatValue))
-            o << " ~" << ComputeBpValue(forPlayer, b) << " now";
+            o << " ~" << ComputeBpValue(forPlayer, b) << " now" << (b->ilvlScaling ? " (more on higher item levels)" : "");
     }
     if (!b->description.empty())
         o << ": " << b->description;
@@ -156,12 +156,15 @@ uint32 Mgr::RollBonuses(Player* owner, Item* item, uint8 keyLevel, RollMode mode
     if (!proto || (proto->Class != ITEM_CLASS_WEAPON && proto->Class != ITEM_CLASS_ARMOR) || proto->InventoryType == INVTYPE_NON_EQUIP)
         return 0;
     uint32 base = BaseEntryOf(proto->ItemId);
+    uint32 reqLevel = proto->RequiredLevel ? proto->RequiredLevel : (owner ? owner->GetLevel() : 0);
 
     std::vector<Bonus const*> candidates;
     for (auto const& [id, b] : _bonuses)
     {
         if (!b.enabled || b.weight == 0 || keyLevel < b.minKeyLevel)
             continue;
+        if ((b.minReqLevel && reqLevel < b.minReqLevel) || (b.maxReqLevel && reqLevel > b.maxReqLevel))
+            continue; // item level band (Classic / Outland / Northrend stat rows)
         if (!b.itemEntries.empty())
         {
             if (!b.itemEntries.count(base) && !b.itemEntries.count(proto->ItemId))
@@ -292,7 +295,7 @@ void Mgr::GiveTestKit(Player* player)
 // ------------------------------------------------------------------------------------------------
 // procs
 // ------------------------------------------------------------------------------------------------
-uint32 Mgr::ComputeBpValue(Player* player, Bonus const* b) const
+uint32 Mgr::ComputeBpValue(Player* player, Bonus const* b, uint32 itemLevel) const
 {
     float stat = 0.f;
     float ap = player->GetTotalAttackPowerValue(BASE_ATTACK);
@@ -312,7 +315,10 @@ uint32 Mgr::ComputeBpValue(Player* player, Bonus const* b) const
         case SCALE_RAP:  stat = player->GetTotalAttackPowerValue(RANGED_ATTACK); break;
         default: break;
     }
-    float v = float(b->flatValue) + b->coefficient * stat;
+    float flat = float(b->flatValue);
+    if (b->ilvlScaling && itemLevel)
+        flat *= std::clamp(float(itemLevel) / _procRefIlvl, 1.f, _procScaleMax);
+    float v = flat + b->coefficient * stat;
     return v < 1.f ? 0 : uint32(v);
 }
 
@@ -330,9 +336,9 @@ bool Mgr::CheckIcd(Player* player, Bonus const* b)
     return true;
 }
 
-std::vector<Bonus const*> Mgr::ActiveProcs(Player* player, uint8 type, bool weaponsOnly)
+std::vector<std::pair<Bonus const*, uint32>> Mgr::ActiveProcs(Player* player, uint8 type, bool weaponsOnly)
 {
-    std::vector<Bonus const*> out;
+    std::vector<std::pair<Bonus const*, uint32>> out;
     {
         std::shared_lock<std::shared_mutex> g(_bonusLock);
         if (_itemBonuses.empty())
@@ -348,7 +354,7 @@ std::vector<Bonus const*> Mgr::ActiveProcs(Player* player, uint8 type, bool weap
         for (ItemBonus const& ib : GetItemBonuses(item->GetGUID().GetCounter()))
             if (Bonus const* b = GetBonus(ib.bonusId))
                 if (b->enabled && b->type == type)
-                    out.push_back(b);
+                    out.emplace_back(b, item->GetTemplate()->ItemLevel);
     }
     return out;
 }
@@ -381,11 +387,11 @@ void Mgr::HandleProcHitTaken(Player* victim, Unit* attacker, uint32 damage)
 {
     if (!damage || !attacker || attacker == victim || !victim->IsAlive() || !victim->IsHostileTo(attacker))
         return;
-    for (Bonus const* b : ActiveProcs(victim, BONUS_PROC_ON_HIT_TAKEN, false))
+    for (auto const& [b, ilvl] : ActiveProcs(victim, BONUS_PROC_ON_HIT_TAKEN, false))
     {
         if (!roll_chance_f(b->chance) || !CheckIcd(victim, b))
             continue;
-        CastProc(victim, b->target ? attacker : nullptr, b, ComputeBpValue(victim, b));
+        CastProc(victim, b->target ? attacker : nullptr, b, ComputeBpValue(victim, b, ilvl));
         if (_announceProcs && !IsBot(victim))
             ChatHandler(victim->GetSession()).PSendSysMessage("|cff1eff00{}|r!", b->name);
     }
@@ -397,11 +403,11 @@ void Mgr::HandleProcSpellCast(Player* caster, Unit* target, SpellInfo const* si)
         return;
     if (!caster->IsValidAttackTarget(target))
         return;
-    for (Bonus const* b : ActiveProcs(caster, BONUS_PROC_ON_SPELL_CAST, false))
+    for (auto const& [b, ilvl] : ActiveProcs(caster, BONUS_PROC_ON_SPELL_CAST, false))
     {
         if (!roll_chance_f(b->chance) || !CheckIcd(caster, b))
             continue;
-        CastProc(caster, b->target ? target : nullptr, b, ComputeBpValue(caster, b));
+        CastProc(caster, b->target ? target : nullptr, b, ComputeBpValue(caster, b, ilvl));
         if (_announceProcs && !IsBot(caster))
             ChatHandler(caster->GetSession()).PSendSysMessage("|cff1eff00{}|r!", b->name);
     }
@@ -411,7 +417,7 @@ void Mgr::HandleProcMeleeHit(Player* attacker, Unit* victim, uint32 damage)
 {
     if (!damage || !victim || victim == attacker)
         return;
-    for (Bonus const* b : ActiveProcs(attacker, BONUS_PROC_EXTRA_SWING, true))
+    for (auto const& [b, ilvl] : ActiveProcs(attacker, BONUS_PROC_EXTRA_SWING, true))
     {
         if (!roll_chance_f(b->chance) || !CheckIcd(attacker, b))
             continue;
@@ -419,11 +425,11 @@ void Mgr::HandleProcMeleeHit(Player* attacker, Unit* victim, uint32 damage)
         if (_announceProcs && !IsBot(attacker))
             ChatHandler(attacker->GetSession()).PSendSysMessage("|cff1eff00{}|r!", b->name);
     }
-    for (Bonus const* b : ActiveProcs(attacker, BONUS_PROC_ON_MELEE_HIT, true))
+    for (auto const& [b, ilvl] : ActiveProcs(attacker, BONUS_PROC_ON_MELEE_HIT, true))
     {
         if (!roll_chance_f(b->chance) || !CheckIcd(attacker, b))
             continue;
-        CastProc(attacker, b->target ? victim : nullptr, b, ComputeBpValue(attacker, b));
+        CastProc(attacker, b->target ? victim : nullptr, b, ComputeBpValue(attacker, b, ilvl));
     }
 }
 
@@ -433,7 +439,7 @@ void Mgr::HandleProcSpecial(Player* attacker, Unit* victim, int32& damage, Spell
         return;
     if (si->DmgClass != SPELL_DAMAGE_CLASS_MELEE && si->DmgClass != SPELL_DAMAGE_CLASS_RANGED)
         return;
-    for (Bonus const* b : ActiveProcs(attacker, BONUS_PROC_DOUBLE_SPECIAL, true))
+    for (auto const& [b, ilvl] : ActiveProcs(attacker, BONUS_PROC_DOUBLE_SPECIAL, true))
     {
         if (!roll_chance_f(b->chance) || !CheckIcd(attacker, b))
             continue;

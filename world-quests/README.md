@@ -16,19 +16,44 @@ Status: compiled against the Playerbot fork and import-tested on MariaDB 11.8. I
   - Shattrath and Area 52 (Outland) and Dalaran (Northrend)
 
   Every board shows the same list.
-- **Daily world quests** are posted at the core's daily reset. By default that is 6 in Azeroth (level 60), 5 in Outland and 5 in Northrend. Each one can be done once per day. There are 4 kinds:
+- **Daily world quests** are posted at the core's daily reset. By default that is 6 in Azeroth (level 60), 6 in Outland and 6 in Northrend, drawn from a pool of 36 / 47 / 47 quests (see "Quest pools" below). Each one can be done once per day. There are 4 kinds:
 
   | Type | What you do | How it works |
   |---|---|---|
   | kill | Slay a named rare or rare elite | Accepting the quest respawns that rare if it is dead (configurable, 5 min cooldown; pooled rares are skipped). |
   | camp | Kill N enemies of a group, for example any Winterfall furbolg | The first entry is the quest counter. The module credits the other entries to the killer and to group members within 74 yd (bots too). |
   | collect | Bring N of a trade good that drops in the zone | Items are checked against the zone's creature loot; the drop rates are in the pool comments. |
-  | defend | Hold a town against 3 waves of attackers | Light's Hope Chapel, Everlook, Cenarion Hold, Marshal's Refuge and Area 52. The event starts when someone with the quest arrives. Everyone in range who has the quest gets credit, bots included, and the town guards help. |
+  | defend | Hold a town against 3-4 waves of attackers | Light's Hope Chapel, Everlook, Cenarion Hold, Marshal's Refuge; Area 52 and Toshley's Station (Outland); Wintergarde Keep, the Argent Vanguard and K3 (Northrend). The event starts when someone with the quest arrives. Everyone in range who has the quest gets credit, bots included, and the town guards help. |
 
 - **Auto turn-in**: a finished world quest pays out in the field half a second after the objective completes. If your bags are full, turn it in at any board.
 - **Weekly Emissary**: each week one region per era is chosen, for example "Emissary: Kalimdor" (Winterspring, Silithus, Felwood, Azshara, Un'Goro). Complete 4 world quests in that region for a bigger payout with a guaranteed keystone roll. Every day includes at least 2 quests from that region.
 - **Era gating**: Outland bounties appear at mod-individual-progression state 8 (Dark Portal open) and Northrend bounties at state 13. This uses the same "quest 66000+N rewarded" rule that legendary-ranks uses. Without IP, gating falls back to level 60 / 68.
 - Quests that are not posted today, or not unlocked for you, are hidden from the board and from playerbots. The module returns min level 255 for them through `OnPlayerGetQuestMinLevel`.
+
+## Quest pools
+
+| Era | Zones | kill / camp / collect / defend | Quest IDs |
+|---|---|---|---|
+| Azeroth (60) | Winterspring, Azshara, Felwood, Silithus, Un'Goro, Burning Steppes, Western and Eastern Plaguelands | 13 / 15 / 4 / 4 = 36 | 911100-911199 |
+| Outland (IP 8 / level 60+) | Hellfire Peninsula, Zangarmarsh, Terokkar, Nagrand, Blade's Edge, Netherstorm, Shadowmoon Valley | 18 / 21 / 6 / 2 = 47 | 911200-911249 |
+| Northrend (IP 13 / level 68+) | Borean Tundra, Howling Fjord, Dragonblight, Grizzly Hills, Zul'Drak, Sholazar, Storm Peaks, Icecrown | 19 / 20 / 5 / 3 = 47 | 911250-911299 |
+
+Outland and Northrend kill targets are the zones' named rares (Outland: Fulgorge, Okrek, Goretooth, Marticar, Crippler,
+Collidus the Warp-Watcher, Hemathion, Ambassador Jerrikar ...; Northrend: Icehorn, Vigdis the War Maiden, Tukemuth,
+Fumblub Gearwind, King Krush, Loque'nahak, Skoll, Putridus the Ancient ...). Camp targets are zone mob families
+(Bonechewer orcs, Warmaul ogres, Ethereum, Sunfury blood elves; Nerub'ar, Winterskorn vrykul, Drakkari, Stormforged,
+Scarlet Onslaught ...). Collect targets are Motes (Outland) and Crystallized elements, Frostweave and similar
+(Northrend) that drop from those mobs, each checked against the zone's creature_loot_template. The TLPD and Vyragosa
+(pooled flying rares) are not used, so "respawn on accept" always works. Exact rows, coordinates and drop rates: sql/world/52_wq_pool_seed.sql.
+
+Defend events (wq_defend_event): 5 Area 52 and 6 Toshley's Station in Outland (5 mobs x 3 waves); 7 Wintergarde Keep,
+8 Argent Vanguard (4 waves, 12 min) and 9 K3 in Northrend (6 mobs per wave). Attackers are native mobs of that zone,
+so they are already level 70 / 80.
+
+Rewards scale with the era: dailies pay 12-20 gold and about 3.6 Marks in Azeroth, 18-28 gold / 4.5 Marks in Outland
+and 25-37 gold / 5.5 Marks in Northrend; materials come
+from wq_reward_pool by IP state (below); the keystone reward creates or raises a key in your highest unlocked
+Mythic+ bracket (a Classic key is moved to Outland/Northrend when you get the reward there).
 
 ## Rewards
 
@@ -63,7 +88,7 @@ Rough income at default settings: about 3-6 Marks per daily and 15-20 per emissa
 | Game object | 900020 Bounty Board (type 2 questgiver, "Wanted" board model 2491) |
 | Item | 99100 Black Market Mark (+ `item_dbc` row) |
 | npc_text | 900020-900022 |
-| Spawn guids | creatures: next free guid **outside 9900101-9900199** (the mythic-plus-classic Keystone Keeper block); game objects: auto |
+| Spawn guids | creatures: next free guid **outside 9900101-9900499** (the mythic-plus-classic Keystone Keeper block); game objects: auto |
 | Tables | world `wq_quest_pool`, `wq_emissary`, `wq_reward_pool`, `wq_defend_event`; characters `wq_state`, `wq_reward_log`, `wq_fence_purchase` |
 
 Ranges used by the other packages, for reference:
@@ -72,7 +97,7 @@ Ranges used by the other packages, for reference:
 |---|---|
 | blackmarket | 900001 |
 | legendary-ranks | 900002/900003, items 98001-98342 |
-| mythic-plus-classic | item 99000, 900010-900012, items 1000000+, guids 9900101-9900199 |
+| mythic-plus-classic | item 99000, 900010-900012, tier items 1116241-1545735 (block 1000000-1999999), guids 9900101-9900499 |
 | ashbringer | quest 910001 |
 | IP | quests 66001-66114, creatures up to 607075, npc_text 60040-66000 |
 
@@ -109,7 +134,7 @@ Rollback: `sql/world/59_wq_rollback.sql` and `sql/characters/59_wq_rollback_char
 |---|---|---|
 | `.wq status` (or `.wq list`) | everyone | Your progression state, today's quests per unlocked era with status, and this week's emissary |
 | `.wq rotate` | GM | Reroll today's set and this week's emissary and Fence stock (saved as a salt in `characters.wq_state`) |
-| `.wq defend <event>` | GM | Start a defend event now (1 Light's Hope, 2 Everlook, 3 Cenarion Hold, 4 Marshal's Refuge, 5 Area 52) |
+| `.wq defend <event>` | GM | Start a defend event now (1 Light's Hope, 2 Everlook, 3 Cenarion Hold, 4 Marshal's Refuge, 5 Area 52, 6 Toshley's Station, 7 Wintergarde Keep, 8 Argent Vanguard, 9 K3) |
 | `.wq marks [n]` | GM | Give n (default 50) Marks to the selected player or yourself |
 | `.wq fence` | GM | Print this week's Fence stock and prices |
 | `.wq reload` | admin | Reload config and tables (pool *text* changes still need 53 + restart) |

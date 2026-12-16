@@ -2,3 +2,4 @@
 DROP TABLE IF EXISTS `mythic_plus_keystone`;
 DROP TABLE IF EXISTS `mythic_plus_runs`;
 DROP TABLE IF EXISTS `mythic_item_bonus`;
+DROP TABLE IF EXISTS `mythic_plus_raid_level`;

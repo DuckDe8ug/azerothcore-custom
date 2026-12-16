@@ -47,8 +47,8 @@ WorldQuests.HideLowerEras = 0
 #    WorldQuests.Daily.MaxPerZone      - at most this many quests per zone per day (relaxed automatically if the pool is too small)
 
 WorldQuests.Daily.Vanilla = 6
-WorldQuests.Daily.Outland = 5
-WorldQuests.Daily.Northrend = 5
+WorldQuests.Daily.Outland = 6
+WorldQuests.Daily.Northrend = 6
 WorldQuests.Daily.EmissaryZoneMin = 2
 WorldQuests.Daily.MaxPerZone = 2
 

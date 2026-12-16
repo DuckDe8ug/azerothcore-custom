@@ -32,8 +32,8 @@ if [ "$NPC" != "0" ]; then echo "ABORT: creature_template 900010-900012 is used 
 TXT=$(q "$WORLD_DB" "SELECT COUNT(*) FROM npc_text WHERE ID = 900010 AND text0_0 NOT LIKE 'Time bends for those who race it%'")
 if [ "$TXT" != "0" ]; then echo "ABORT: npc_text 900010 is used by something else."; exit 1; fi
 if [ $WITH_SPAWNS = 1 ]; then
-  SP=$(q "$WORLD_DB" "SELECT COUNT(*) FROM creature WHERE guid BETWEEN 9900101 AND 9900199 AND id1 <> 900010")
-  if [ "$SP" != "0" ]; then echo "ABORT: creature guids 9900101-9900199 are used by other spawns (change GUID_BASE in tools/gen_loot_pool.py)."; exit 1; fi
+  SP=$(q "$WORLD_DB" "SELECT COUNT(*) FROM creature WHERE guid BETWEEN 9900101 AND 9900499 AND id1 <> 900010")
+  if [ "$SP" != "0" ]; then echo "ABORT: creature guids 9900101-9900499 are used by other spawns (change GUID_BASE in tools/gen_loot_pool.py)."; exit 1; fi
 fi
 
 BK=backup-$(date +%Y%m%d-%H%M%S); mkdir -p "$BK"

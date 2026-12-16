@@ -5,6 +5,7 @@
 
 #include "Chat.h"
 #include "CommandScript.h"
+#include "GlobalScript.h"
 #include "Creature.h"
 #include "Item.h"
 #include "Map.h"
@@ -176,6 +177,19 @@ public:
     void OnDestroyMap(Map* map) override { sMythicPlus->OnMapDestroyed(map); }
 };
 
+// completion for rows with end_boss_entry = 0 (scripted endings) - the core's "last encounter of the dungeon" event
+class MythicPlus_GlobalScript : public GlobalScript
+{
+public:
+    MythicPlus_GlobalScript() : GlobalScript("MythicPlus_GlobalScript", { GLOBALHOOK_ON_AFTER_UPDATE_ENCOUNTER_STATE }) { }
+
+    void OnAfterUpdateEncounterState(Map* map, EncounterCreditType /*type*/, uint32 /*creditEntry*/, Unit* /*source*/, Difficulty /*difficulty*/,
+        std::list<DungeonEncounter const*> const* /*encounters*/, uint32 dungeonCompleted, bool /*updated*/) override
+    {
+        sMythicPlus->OnEncounterDone(map, dungeonCompleted);
+    }
+};
+
 class MythicPlus_AllCreatureScript : public AllCreatureScript
 {
 public:
@@ -196,6 +210,11 @@ enum KeeperActions
     ACTION_REROLL,
     ACTION_BONUSES,
     ACTION_TOKEN,
+    ACTION_RAID_MENU,
+    ACTION_RAID_START,
+    ACTION_GET_KEY_BRACKET = 100,  // + bracket (60 / 70 / 80)
+    ACTION_MOVE_BRACKET    = 200,  // + bracket
+    ACTION_RAID_LEVEL      = 1000, // + level
 };
 
 class npc_mythic_keystone_keeper : public CreatureScript
@@ -207,10 +226,23 @@ public:
     {
         ClearGossipMenuFor(player);
         Keystone k = sMythicPlus->GetKeystone(player);
+        std::vector<uint8> brackets = sMythicPlus->AvailableBrackets(player);
         if (!k.Valid())
-            AddGossipItemFor(player, GOSSIP_ICON_INTERACT_1, "I need a Mythic Keystone.", GOSSIP_SENDER_MAIN, ACTION_GET_KEY);
+        {
+            if (brackets.size() <= 1)
+                AddGossipItemFor(player, GOSSIP_ICON_INTERACT_1, "I need a Mythic Keystone.", GOSSIP_SENDER_MAIN, ACTION_GET_KEY);
+            else
+                for (auto it = brackets.rbegin(); it != brackets.rend(); ++it)
+                    AddGossipItemFor(player, GOSSIP_ICON_INTERACT_1, std::string("I need a Mythic Keystone for ") + Mgr::BracketName(*it) + " dungeons.",
+                        GOSSIP_SENDER_MAIN, ACTION_GET_KEY_BRACKET + *it);
+        }
         else
         {
+            Dungeon const* kd = sMythicPlus->GetDungeon(k.dungeonId);
+            for (uint8 b : brackets)
+                if (!kd || b != kd->bracket)
+                    AddGossipItemFor(player, GOSSIP_ICON_TALK, std::string("Point my keystone at ") + Mgr::BracketName(b) + " dungeons (same level).",
+                        GOSSIP_SENDER_MAIN, ACTION_MOVE_BRACKET + b);
             AddGossipItemFor(player, GOSSIP_ICON_CHAT, "What does my keystone say?", GOSSIP_SENDER_MAIN, ACTION_SHOW_KEY);
             Dungeon const* d = sMythicPlus->GetDungeon(k.dungeonId);
             if (d && player->GetMapId() == d->mapId && player->GetMap()->IsDungeon())
@@ -221,6 +253,14 @@ public:
             if (!player->HasItemCount(ITEM_KEYSTONE, 1, true))
                 AddGossipItemFor(player, GOSSIP_ICON_VENDOR, "I lost my keystone token.", GOSSIP_SENDER_MAIN, ACTION_TOKEN);
         }
+        if (sMythicPlus->_raidEnabled)
+        {
+            Mgr::RaidLevel rl = sMythicPlus->GetRaidLevel(player);
+            if (sMythicPlus->FindRaidForMap(player->GetMap()))
+                AddGossipItemFor(player, GOSSIP_ICON_BATTLE, "Start Mythic+ in this raid at raid level " + std::to_string(rl.level) + ".", GOSSIP_SENDER_MAIN, ACTION_RAID_START);
+            AddGossipItemFor(player, GOSSIP_ICON_TRAINER, "Mythic+ raids: change my raid level (now " + std::to_string(rl.level) + ", best " + std::to_string(rl.best) + ").",
+                GOSSIP_SENDER_MAIN, ACTION_RAID_MENU);
+        }
         AddGossipItemFor(player, GOSSIP_ICON_CHAT, "Which affixes are active this week?", GOSSIP_SENDER_MAIN, ACTION_AFFIXES);
         AddGossipItemFor(player, GOSSIP_ICON_CHAT, "Show the Mythic+ bonuses on my gear.", GOSSIP_SENDER_MAIN, ACTION_BONUSES);
         SendGossipMenuFor(player, NPC_TEXT_KEEPER, creature->GetGUID());
@@ -229,14 +269,56 @@ public:
 
     bool OnGossipSelect(Player* player, Creature* creature, uint32 /*sender*/, uint32 action) override
     {
+        if (action == ACTION_RAID_MENU)
+        {
+            ClearGossipMenuFor(player);
+            uint8 maxLvl = sMythicPlus->MaxSelectableRaidLevel(player);
+            uint8 from = uint8(std::max<int32>(2, int32(maxLvl) - 11));
+            for (uint8 l = maxLvl; l >= from && l >= 2; --l)
+                AddGossipItemFor(player, GOSSIP_ICON_TRAINER, "Raid level " + std::to_string(l) + (l == maxLvl ? " (highest you can choose)" : ""), GOSSIP_SENDER_MAIN, ACTION_RAID_LEVEL + l);
+            SendGossipMenuFor(player, NPC_TEXT_KEEPER, creature->GetGUID());
+            return true;
+        }
         CloseGossipMenuFor(player);
         Keystone k = sMythicPlus->GetKeystone(player);
+        if (action > ACTION_RAID_LEVEL && action <= ACTION_RAID_LEVEL + 99)
+        {
+            Mgr::RaidLevel rl = sMythicPlus->GetRaidLevel(player);
+            rl.level = uint8(std::min<uint32>(action - ACTION_RAID_LEVEL, sMythicPlus->MaxSelectableRaidLevel(player)));
+            sMythicPlus->SetRaidLevel(player->GetGUID(), rl);
+            Say(player, "Your Mythic+ raid level is now " + std::to_string(rl.level) + ". It applies to raids you start as raid leader.");
+            return true;
+        }
+        if (action > ACTION_GET_KEY_BRACKET && action < ACTION_GET_KEY_BRACKET + 100)
+        {
+            if (!k.Valid())
+            {
+                k = sMythicPlus->CreateNewKeystone(player, sMythicPlus->_startLevel, 0, uint8(action - ACTION_GET_KEY_BRACKET));
+                sMythicPlus->SetKeystone(player, k);
+            }
+            Say(player, "Your keystone: " + sMythicPlus->KeystoneText(k));
+            return true;
+        }
+        if (action > ACTION_MOVE_BRACKET && action < ACTION_MOVE_BRACKET + 100)
+        {
+            if (k.Valid())
+            {
+                Keystone nk = sMythicPlus->CreateNewKeystone(player, k.level, 0, uint8(action - ACTION_MOVE_BRACKET));
+                if (nk.Valid())
+                {
+                    sMythicPlus->SetKeystone(player, nk);
+                    k = nk;
+                }
+            }
+            Say(player, "Your keystone: " + sMythicPlus->KeystoneText(k));
+            return true;
+        }
         switch (action)
         {
             case ACTION_GET_KEY:
                 if (!k.Valid())
                 {
-                    k = sMythicPlus->CreateNewKeystone(sMythicPlus->_startLevel);
+                    k = sMythicPlus->CreateNewKeystone(player, sMythicPlus->_startLevel);
                     sMythicPlus->SetKeystone(player, k);
                 }
                 Say(player, "Your keystone: " + sMythicPlus->KeystoneText(k));
@@ -246,12 +328,14 @@ public:
                     sMythicPlus->AffixNames(sMythicPlus->GetAffixesForLevel(k.level)));
                 break;
             case ACTION_START:
+            case ACTION_RAID_START:
                 TryStart(player);
                 break;
             case ACTION_REROLL:
                 if (k.Valid() && k.level > 2)
                 {
-                    Keystone nk = sMythicPlus->CreateNewKeystone(uint8(k.level - 1), k.dungeonId);
+                    Dungeon const* kd = sMythicPlus->GetDungeon(k.dungeonId);
+                    Keystone nk = sMythicPlus->CreateNewKeystone(player, uint8(k.level - 1), k.dungeonId, kd ? kd->bracket : 0);
                     sMythicPlus->SetKeystone(player, nk);
                     Say(player, "Your keystone now points to " + sMythicPlus->KeystoneText(nk));
                 }
@@ -286,6 +370,11 @@ public:
 
     bool OnUse(Player* player, Item* /*item*/, SpellCastTargets const& /*targets*/) override
     {
+        if (sMythicPlus->FindRaidForMap(player->GetMap()))
+        {
+            TryStart(player); // Mythic+ raid at the player's raid level
+            return true;
+        }
         Keystone k = sMythicPlus->GetKeystone(player);
         if (!k.Valid())
         {
@@ -314,8 +403,17 @@ public:
 
     ChatCommandTable GetCommands() const override
     {
+        static ChatCommandTable raidTable =
+        {
+            { "level",  HandleRaidLevel,  SEC_PLAYER,     Console::No },
+            { "start",  HandleStart,      SEC_PLAYER,     Console::No },
+            { "info",   HandleRaidInfo,   SEC_PLAYER,     Console::No },
+            { "setbest", HandleRaidSetBest, SEC_GAMEMASTER, Console::No },
+        };
         static ChatCommandTable mplusTable =
         {
+            { "raid",       raidTable },
+            { "bracket",    HandleBracket,    SEC_PLAYER,     Console::No },
             { "help",       HandleHelp,       SEC_PLAYER,     Console::No },
             { "key",        HandleKey,        SEC_PLAYER,     Console::No },
             { "start",      HandleStart,      SEC_PLAYER,     Console::No },
@@ -343,8 +441,9 @@ public:
 
     static bool HandleHelp(ChatHandler* handler)
     {
-        handler->SendSysMessage("Mythic+ commands: .mplus key | start | status | abandon | affixes | bonus | dungeons");
-        handler->SendSysMessage("GM: .mplus givekey <dungeonId> <level> | complete | setaffixes <1,3,8|off> | testkit | addbonus <bonusId> [slot] | clearbonus [slot] | rollbonus <keyLevel> [slot] | tieritem <baseEntry> <tier> | reload");
+        handler->SendSysMessage("Mythic+ commands: .mplus key | start | status | abandon | affixes | bonus | dungeons [60|70|80|raid] | bracket <60|70|80>");
+        handler->SendSysMessage("Raids: .mplus raid info | raid level <n> | raid start (raid leader, fresh raid instance; .mplus start works too)");
+        handler->SendSysMessage("GM: .mplus raid setbest <best> (selected player) | givekey <dungeonId> <level> | complete | setaffixes <1,3,8|off> | testkit | addbonus <bonusId> [slot] | clearbonus [slot] | rollbonus <keyLevel> [slot] | tieritem <baseEntry> <tier> | reload");
         handler->SendSysMessage("Equipment slots: 0 head, 2 shoulders, 4 chest, 9 hands, 15 main hand, 16 off hand, 17 ranged (default 15).");
         return true;
     }
@@ -405,12 +504,82 @@ public:
         return true;
     }
 
-    static bool HandleDungeons(ChatHandler* handler)
+    static bool HandleDungeons(ChatHandler* handler, Optional<std::string> filter)
     {
-        for (uint32 id = 1; id < 100; ++id)
-            if (Dungeon const* d = sMythicPlus->GetDungeon(id))
-                handler->PSendSysMessage("{}: {} (map {}, end boss {}, timer {}, {} pool items){}", d->id, d->name, d->mapId, d->endBossEntry,
-                    MythicPlusFormatTime(d->timerSec * 1000), d->lootPool.size(), d->enabled ? "" : " [disabled]");
+        Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+        std::string f = filter ? *filter : "";
+        uint32 shown = 0;
+        for (Dungeon const* d : sMythicPlus->AllDungeons())
+        {
+            if (f == "raid" && !d->IsRaid())
+                continue;
+            if ((f == "60" || f == "70" || f == "80") && (d->IsRaid() || std::to_string(d->bracket) != f))
+                continue;
+            if (f.empty() && d->IsRaid())
+                continue;
+            handler->PSendSysMessage("{}: {} [{} {}] map {}, {}, {} pool items, level {}+, IP state {}{}{}", d->id, d->name, Mgr::BracketName(d->bracket),
+                d->IsRaid() ? "raid" : "dungeon", d->mapId, d->timerSec ? "timer " + MythicPlusFormatTime(d->timerSec * 1000) : std::string("no timer"),
+                d->lootPool.size(), d->minLevel, d->reqIpState, d->enabled ? "" : " [disabled]",
+                p && !sMythicPlus->CanUseDungeon(p, d) ? " [locked for you]" : "");
+            ++shown;
+        }
+        if (f.empty())
+            handler->SendSysMessage("(raids: .mplus dungeons raid, one bracket: .mplus dungeons 70)");
+        if (!shown)
+            handler->SendSysMessage("Nothing matches.");
+        return true;
+    }
+
+    static bool HandleBracket(ChatHandler* handler, uint8 bracket)
+    {
+        Player* p = handler->GetSession()->GetPlayer();
+        Keystone k = sMythicPlus->GetKeystone(p);
+        std::vector<uint8> av = sMythicPlus->AvailableBrackets(p);
+        if (std::find(av.begin(), av.end(), bracket) == av.end())
+        {
+            handler->SendSysMessage("That bracket is not unlocked for you (60 Classic, 70 Outland, 80 Northrend).");
+            return true;
+        }
+        Keystone nk = sMythicPlus->CreateNewKeystone(p, k.Valid() ? k.level : sMythicPlus->_startLevel, 0, bracket);
+        if (nk.Valid())
+            sMythicPlus->SetKeystone(p, nk);
+        handler->PSendSysMessage("Your keystone: {}", sMythicPlus->KeystoneText(nk));
+        if (nk.Valid())
+            sMythicPlus->EnsureKeystoneToken(p);
+        return true;
+    }
+
+    static bool HandleRaidLevel(ChatHandler* handler, uint8 level)
+    {
+        Player* p = handler->GetSession()->GetPlayer();
+        Mgr::RaidLevel rl = sMythicPlus->GetRaidLevel(p);
+        uint8 maxLvl = handler->GetSession()->GetSecurity() >= SEC_GAMEMASTER ? sMythicPlus->_raidMaxLevel : sMythicPlus->MaxSelectableRaidLevel(p);
+        rl.level = std::clamp<uint8>(level, 2, maxLvl);
+        sMythicPlus->SetRaidLevel(p->GetGUID(), rl);
+        handler->PSendSysMessage("Mythic+ raid level set to {} (highest you can pick: {}).", rl.level, maxLvl);
+        return true;
+    }
+
+    static bool HandleRaidInfo(ChatHandler* handler)
+    {
+        Player* p = handler->GetSession()->GetPlayer();
+        Mgr::RaidLevel rl = sMythicPlus->GetRaidLevel(p);
+        handler->PSendSysMessage("Mythic+ raids: your raid level {}, best timed {}, you may pick up to {}. Affixes allowed in raids follow MythicPlus.Raid.Affixes.",
+            rl.level, rl.best, sMythicPlus->MaxSelectableRaidLevel(p));
+        if (Dungeon const* d = sMythicPlus->FindRaidForMap(p->GetMap()))
+            handler->PSendSysMessage("This instance is {} - the raid leader starts it with .mplus raid start before any boss is pulled.", d->name);
+        return true;
+    }
+
+    static bool HandleRaidSetBest(ChatHandler* handler, uint8 best)
+    {
+        Player* t = handler->getSelectedPlayerOrSelf();
+        if (!t)
+            return false;
+        Mgr::RaidLevel rl = sMythicPlus->GetRaidLevel(t);
+        rl.best = best;
+        sMythicPlus->SetRaidLevel(t->GetGUID(), rl);
+        handler->PSendSysMessage("{}: best raid level {}.", t->GetName(), best);
         return true;
     }
 
@@ -420,7 +589,7 @@ public:
         if (!target)
             return false;
         Dungeon const* d = sMythicPlus->GetDungeon(dungeonId);
-        if (!d || level < 2 || level > sMythicPlus->_maxLevel)
+        if (!d || d->IsRaid() || level < 2 || level > sMythicPlus->_maxLevel)
         {
             handler->SendSysMessage("Unknown dungeon id (see .mplus dungeons) or level outside 2..MaxLevel.");
             return true;
@@ -543,6 +712,7 @@ void AddMythicPlusScripts()
     new MythicPlus_UnitScript();
     new MythicPlus_AllMapScript();
     new MythicPlus_AllCreatureScript();
+    new MythicPlus_GlobalScript();
     new npc_mythic_keystone_keeper();
     new item_mythic_keystone();
     new MythicPlus_CommandScript();

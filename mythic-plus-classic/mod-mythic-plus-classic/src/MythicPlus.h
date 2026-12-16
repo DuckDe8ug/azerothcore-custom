@@ -1,6 +1,6 @@
 /*
  * mod-mythic-plus-classic - Mythic+ keystones, affixes, scaled loot and random proc bonuses
- * for level 60 Classic dungeons on AzerothCore 3.3.5a (Playerbot fork, mod-playerbots, mod-individual-progression).
+ * for Classic, Burning Crusade and Wrath dungeons and raids on AzerothCore 3.3.5a (Playerbot fork, mod-playerbots, mod-individual-progression).
  *
  * Threading model (important if you edit this):
  *  - All creature / player game-state changes for a run happen in the run's own map thread
@@ -85,6 +85,16 @@ namespace MythicPlus
         std::set<uint32> bosses;
         std::vector<uint32> lootPool; // base item entries
         bool enabled = true;
+        uint8 kind = 0;            // 0 dungeon (keystone), 1 raid (raid level)
+        uint8 difficultyMask = 0;  // bit (1 << map difficulty); 0 = any
+        uint8 bracket = 60;        // keystone bracket: 60 / 70 / 80
+        uint8 reqIpState = 0;      // mod-individual-progression state needed
+        uint8 minLevel = 0;        // character level needed
+        uint8 scaleLevel = 0;      // raise lower level enemies to this level (0 = keep)
+        float hpMult = 1.f;
+        float dmgMult = 1.f;
+        bool IsRaid() const { return kind == 1; }
+        bool MatchesDifficulty(uint32 difficulty) const { return !difficultyMask || (difficultyMask & (1u << difficulty)); }
     };
 
     struct Affix
@@ -128,6 +138,9 @@ namespace MythicPlus
         uint8 minKeyLevel = 0;
         uint32 weight = 100;
         bool enabled = true;
+        uint8 minReqLevel = 0;   // item RequiredLevel band (0 = no bound)
+        uint8 maxReqLevel = 0;
+        bool ilvlScaling = false; // flat value * item level / reference item level
 
         bool IsProc() const { return type >= BONUS_PROC_ON_HIT_TAKEN && type < BONUS_TYPE_MAX; }
     };
@@ -213,7 +226,9 @@ namespace MythicPlus
         std::unordered_map<ObjectGuid, uint8> grievousStacks;
 
         bool HasAffix(uint32 a) const;
+        bool raid = false;
         uint32 TotalElapsedMs() const { return elapsedMs + penaltyMs; }
+        bool InTime() const { return !timeLimitMs || TotalElapsedMs() <= timeLimitMs; }
     };
 
     class Mgr
@@ -246,7 +261,27 @@ namespace MythicPlus
         void SetKeystone(Player* player, Keystone const& key);
         void SetKeystone(ObjectGuid guid, Keystone const& key);
         void ClearKeystoneCache(ObjectGuid guid);
-        Keystone CreateNewKeystone(uint8 level, uint32 excludeDungeon = 0) const;
+        Keystone CreateNewKeystone(uint8 level, uint32 excludeDungeon = 0) const; // no player: same bracket as excludeDungeon
+        // era aware: a dungeon of 'bracket' (0 = the player's highest unlocked bracket) the player may run
+        Keystone CreateNewKeystone(Player* player, uint8 level, uint32 excludeDungeon = 0, uint8 bracket = 0) const;
+        // gating (mod-individual-progression state and/or character level)
+        bool UseIpGating() const;
+        static uint8 GetIpState(Player* player);
+        bool CanUseDungeon(Player* player, Dungeon const* d) const;
+        std::vector<uint8> AvailableBrackets(Player* player) const; // ascending
+        uint8 HomeBracket(Player* player) const;
+        static char const* BracketName(uint8 bracket);
+        std::vector<Dungeon const*> AllDungeons() const; // sorted by id
+        Dungeon const* FindRaidForMap(Map* map) const;
+        // raid level (Mythic+ raids)
+        struct RaidLevel { uint8 level = 2; uint8 best = 0; };
+        RaidLevel GetRaidLevel(Player* player);
+        void SetRaidLevel(ObjectGuid guid, RaidLevel const& rl);
+        uint8 MaxSelectableRaidLevel(Player* player);
+        bool RequestRaidStart(Player* player, std::string& error);
+        float RaidHealthMultiplier(uint8 level) const;
+        float RaidDamageMultiplier(uint8 level) const;
+        void OnEncounterDone(Map* map, uint32 dungeonCompleted); // map thread
         void EnsureKeystoneToken(Player* player);
         std::string KeystoneText(Keystone const& key) const;
 
@@ -326,6 +361,15 @@ namespace MythicPlus
         bool _announceProcs = false;
         std::vector<uint8> _statSlots;      // enchant slots for stat bonuses
         uint32 _weekOffset = 0;
+        uint8 _gating = 0;                  // 0 auto, 1 ip, 2 level
+        bool _requireNoBossKilled = true;   // refuse to start in an instance with a saved boss kill
+        bool _raidEnabled = true;
+        uint8 _raidStartLevel = 2, _raidMaxLevel = 20;
+        float _raidHpBase = 1.f, _raidDmgBase = 1.f, _raidHpPerLevel = 0.05f, _raidDmgPerLevel = 0.04f;
+        std::vector<uint32> _raidAffixes;   // allowed affix ids in raids
+        uint32 _raidItemsPerPlayer = 1, _raidOvertimeItems = 1, _raidDeathPenaltySec = 0;
+        bool _raidUseTimer = true, _raidRequireLeader = true;
+        float _procRefIlvl = 70.f, _procScaleMax = 5.f;
 
     private:
         void StartRun(Map* map, Run* run);
@@ -338,9 +382,9 @@ namespace MythicPlus
         void SpawnExplosiveOrb(Map* map, Run* run);
         void GiveRewards(Map* map, Run* run, RunResult result, int32 keyChange);
         bool CanStartIn(Player* player, Dungeon const* dungeon, std::string& error);
-        uint32 ComputeBpValue(Player* player, Bonus const* bonus) const;
+        uint32 ComputeBpValue(Player* player, Bonus const* bonus, uint32 itemLevel = 0) const;
         bool CheckIcd(Player* player, Bonus const* bonus);
-        std::vector<Bonus const*> ActiveProcs(Player* player, uint8 type, bool weaponsOnly);
+        std::vector<std::pair<Bonus const*, uint32>> ActiveProcs(Player* player, uint8 type, bool weaponsOnly); // (bonus, item level)
         void SaveRunLog(Run* run, RunResult result, int32 keyChange, std::string const& members);
 
         std::unordered_map<uint32, Dungeon> _dungeons;
@@ -357,6 +401,7 @@ namespace MythicPlus
 
         std::mutex _keyLock;
         std::unordered_map<uint32, Keystone> _keys; // by character guid low
+        std::unordered_map<uint32, RaidLevel> _raidLevels; // by character guid low (guarded by _keyLock)
 
         std::shared_mutex _bonusLock;
         std::unordered_map<uint32, std::vector<ItemBonus>> _itemBonuses; // by item guid low

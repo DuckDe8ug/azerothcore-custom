@@ -22,6 +22,8 @@ walks through the examples.
 | `item_subclass_mask` | sum of 1 << subclass; 0 = any. Weapons: 0 axe, 1 axe 2H, 4 mace, 5 mace 2H, 6 polearm, 7 sword, 8 sword 2H, 10 staff, 13 fist, 15 dagger, 19 wand. Armor: 1 cloth, 2 leather, 3 mail, 4 plate, 6 shield |
 | `inventory_type_mask` | sum of 1 << InventoryType; 0 = any |
 | `item_entries` | comma list of item ids (base or tier copy). If set, **only** these items get the bonus |
+| `min_req_level`, `max_req_level` | level band: the item's RequiredLevel (owner's level if the item has none) must be inside. 0 = no limit. Shipped: Classic stat rows 0-60, Outland rows 61-70, Northrend rows 71-80 |
+| `ilvl_scaling` | 1 = multiply `flat_value` by item level / `Bonus.ProcReferenceItemLevel` (70), clamped to 1 ... `Bonus.ProcScaleMax`. Used by the generic procs so they keep up at level 80 |
 | `min_key_level` | lowest key level at which it can roll on Mythic+ loot |
 | `weight` | relative chance among the eligible bonuses |
 | `enabled` | 0 turns the bonus off |
@@ -85,3 +87,17 @@ for items in `mythic_plus_loot_pool`; add the item there and re-run `sql/world/4
 ## Updating the package later
 
 `tools/install_sql.sh --keep-bonus-pool` re-imports everything except file 45, so your edited bonuses stay.
+
+## Level 70 / 80 bonuses
+
+Rows 50-68 (Outland) and 69-99 (Northrend) are appended at the end of 45_mythic_plus_bonus_pool.sql, after the
+"-- ===== Outland / Northrend bands" marker. They use the real Wrath enchant IDs, so the tooltip shows them. Example,
+your own +34 haste bonus (the same enchant as shipped row 88) that only rolls on level 80 rings from key +8:
+
+```sql
+INSERT INTO mythic_plus_bonus_pool (bonus_id, name, description, type, enchant_id, item_class, inventory_type_mask,
+  min_key_level, weight, min_req_level, max_req_level, comment)
+VALUES (120, '+34 Haste (rings)', 'Random stat: +34 Haste Rating.', 1, 3739, 4, 2048, 8, 100, 80, 80, 'my ring bonus');
+```
+Inventory type 11 = finger, so the mask is 1 << 11 = 2048. Columns you leave out take their defaults (no proc, any
+subclass, enabled). Then `.mplus reload`.

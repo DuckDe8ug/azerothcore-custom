@@ -9,6 +9,7 @@
 #include "DatabaseEnv.h"
 #include "GameTime.h"
 #include "Group.h"
+#include "InstanceScript.h"
 #include "Item.h"
 #include "Log.h"
 #include "Mail.h"
@@ -148,6 +149,25 @@ void Mgr::LoadConfig()
             _statSlots.push_back(uint8(s));
 
     _forcedAffixes = ParseIdList(sConfigMgr->GetOption<std::string>("MythicPlus.ForceAffixes", ""));
+
+    std::string gating    = sConfigMgr->GetOption<std::string>("MythicPlus.Gating", "auto");
+    _gating               = gating == "ip" ? 1 : (gating == "level" ? 2 : 0);
+    _requireNoBossKilled  = sConfigMgr->GetOption<bool>("MythicPlus.RequireNoBossKilled", true);
+    _raidEnabled          = sConfigMgr->GetOption<bool>("MythicPlus.Raid.Enable", true);
+    _raidStartLevel       = uint8(std::clamp<uint32>(sConfigMgr->GetOption<uint32>("MythicPlus.Raid.StartLevel", 2), 2, 30));
+    _raidMaxLevel         = uint8(std::clamp<uint32>(sConfigMgr->GetOption<uint32>("MythicPlus.Raid.MaxLevel", 20), 2, 99));
+    _raidHpBase           = sConfigMgr->GetOption<float>("MythicPlus.Raid.BaseHealthMultiplier", 1.0f);
+    _raidDmgBase          = sConfigMgr->GetOption<float>("MythicPlus.Raid.BaseDamageMultiplier", 1.0f);
+    _raidHpPerLevel       = sConfigMgr->GetOption<float>("MythicPlus.Raid.HealthPerLevel", 0.05f);
+    _raidDmgPerLevel      = sConfigMgr->GetOption<float>("MythicPlus.Raid.DamagePerLevel", 0.04f);
+    _raidAffixes          = ParseIdList(sConfigMgr->GetOption<std::string>("MythicPlus.Raid.Affixes", "1,2,4,8"));
+    _raidItemsPerPlayer   = sConfigMgr->GetOption<uint32>("MythicPlus.Raid.ItemsPerPlayer", 1);
+    _raidOvertimeItems    = sConfigMgr->GetOption<uint32>("MythicPlus.Raid.ItemsWhenOvertime", 1);
+    _raidDeathPenaltySec  = sConfigMgr->GetOption<uint32>("MythicPlus.Raid.DeathPenaltySeconds", 0);
+    _raidUseTimer         = sConfigMgr->GetOption<bool>("MythicPlus.Raid.UseTimer", true);
+    _raidRequireLeader    = sConfigMgr->GetOption<bool>("MythicPlus.Raid.RequireRaidLeader", true);
+    _procRefIlvl          = std::max(1.0f, sConfigMgr->GetOption<float>("MythicPlus.Bonus.ProcReferenceItemLevel", 70.0f));
+    _procScaleMax         = std::max(1.0f, sConfigMgr->GetOption<float>("MythicPlus.Bonus.ProcScaleMax", 5.0f));
 }
 
 void Mgr::LoadData()
@@ -160,7 +180,8 @@ void Mgr::LoadData()
     _bonuses.clear();
     _procSpells.clear();
 
-    if (QueryResult r = WorldDatabase.Query("SELECT `id`, `name`, `map_id`, `end_boss_entry`, `timer_sec`, `boss_entries`, `enabled` FROM `mythic_plus_dungeons`"))
+    if (QueryResult r = WorldDatabase.Query("SELECT `id`, `name`, `map_id`, `end_boss_entry`, `timer_sec`, `boss_entries`, `enabled`, `kind`, `difficulty_mask`, `bracket`, "
+        "`req_ip_state`, `min_level`, `scale_level`, `hp_mult`, `dmg_mult` FROM `mythic_plus_dungeons`"))
     {
         do
         {
@@ -173,8 +194,17 @@ void Mgr::LoadData()
             d.timerSec = f[4].Get<uint32>();
             for (uint32 e : ParseIdList(f[5].Get<std::string>()))
                 d.bosses.insert(e);
-            d.bosses.insert(d.endBossEntry);
+            if (d.endBossEntry)
+                d.bosses.insert(d.endBossEntry);
             d.enabled = f[6].Get<uint8>() != 0;
+            d.kind = f[7].Get<uint8>();
+            d.difficultyMask = f[8].Get<uint8>();
+            d.bracket = f[9].Get<uint8>();
+            d.reqIpState = f[10].Get<uint8>();
+            d.minLevel = f[11].Get<uint8>();
+            d.scaleLevel = f[12].Get<uint8>();
+            d.hpMult = std::max(0.1f, f[13].Get<float>());
+            d.dmgMult = std::max(0.1f, f[14].Get<float>());
             _dungeons[d.id] = d;
         } while (r->NextRow());
     }
@@ -235,7 +265,8 @@ void Mgr::LoadData()
     }
 
     if (QueryResult r = WorldDatabase.Query("SELECT `bonus_id`, `name`, `description`, `type`, `spell_id`, `enchant_id`, `proc_chance`, `icd_ms`, `scaling_stat`, `coefficient`, "
-        "`flat_value`, `bp_effect`, `target`, `item_class`, `item_subclass_mask`, `inventory_type_mask`, `item_entries`, `min_key_level`, `weight`, `enabled` FROM `mythic_plus_bonus_pool`"))
+        "`flat_value`, `bp_effect`, `target`, `item_class`, `item_subclass_mask`, `inventory_type_mask`, `item_entries`, `min_key_level`, `weight`, `enabled`, "
+        "`min_req_level`, `max_req_level`, `ilvl_scaling` FROM `mythic_plus_bonus_pool`"))
     {
         do
         {
@@ -262,6 +293,9 @@ void Mgr::LoadData()
             b.minKeyLevel = f[17].Get<uint8>();
             b.weight = f[18].Get<uint32>();
             b.enabled = f[19].Get<uint8>() != 0;
+            b.minReqLevel = f[20].Get<uint8>();
+            b.maxReqLevel = f[21].Get<uint8>();
+            b.ilvlScaling = f[22].Get<uint8>() != 0;
 
             if (b.type == 0 || b.type >= BONUS_TYPE_MAX)
             {
@@ -419,6 +453,96 @@ float Mgr::DamageMultiplier(uint8 level) const
     return std::min(m, _maxMult);
 }
 
+float Mgr::RaidHealthMultiplier(uint8 level) const
+{
+    return std::min(_raidHpBase * std::pow(1.f + _raidHpPerLevel, float(level > 1 ? level - 1 : 0)), _maxMult);
+}
+
+float Mgr::RaidDamageMultiplier(uint8 level) const
+{
+    return std::min(_raidDmgBase * std::pow(1.f + _raidDmgPerLevel, float(level > 1 ? level - 1 : 0)), _maxMult);
+}
+
+// =====================================================================================================
+// gating: mod-individual-progression keeps its state as hidden rewarded quests 66001..66018
+// (state N = quest 66000+N rewarded), the same flags world-quests and legendary-ranks read.
+// =====================================================================================================
+bool Mgr::UseIpGating() const
+{
+    if (_gating == 2)
+        return false;
+    if (_gating == 1)
+        return true;
+    return sObjectMgr->GetQuestTemplate(66001) != nullptr;
+}
+
+uint8 Mgr::GetIpState(Player* player)
+{
+    if (!player)
+        return 0;
+    for (uint8 n = 18; n > 0; --n)
+        if (player->GetQuestRewardStatus(66000 + n))
+            return n;
+    return 0;
+}
+
+bool Mgr::CanUseDungeon(Player* player, Dungeon const* d) const
+{
+    if (!d || !d->enabled)
+        return false;
+    if (!player)
+        return true;
+    if (player->GetLevel() < d->minLevel)
+        return false;
+    if (UseIpGating() && GetIpState(player) < d->reqIpState)
+        return false;
+    return true;
+}
+
+std::vector<uint8> Mgr::AvailableBrackets(Player* player) const
+{
+    std::set<uint8> b;
+    for (auto const& [id, d] : _dungeons)
+        if (!d.IsRaid() && CanUseDungeon(player, &d))
+            b.insert(d.bracket);
+    return std::vector<uint8>(b.begin(), b.end());
+}
+
+uint8 Mgr::HomeBracket(Player* player) const
+{
+    std::vector<uint8> b = AvailableBrackets(player);
+    return b.empty() ? 60 : b.back();
+}
+
+char const* Mgr::BracketName(uint8 bracket)
+{
+    switch (bracket)
+    {
+        case 70: return "Outland";
+        case 80: return "Northrend";
+        default: return "Classic";
+    }
+}
+
+std::vector<Dungeon const*> Mgr::AllDungeons() const
+{
+    std::vector<Dungeon const*> v;
+    for (auto const& [id, d] : _dungeons)
+        v.push_back(&d);
+    std::sort(v.begin(), v.end(), [](Dungeon const* a, Dungeon const* b) { return a->id < b->id; });
+    return v;
+}
+
+Dungeon const* Mgr::FindRaidForMap(Map* map) const
+{
+    if (!map || !map->IsRaid())
+        return nullptr;
+    for (auto const& [id, d] : _dungeons)
+        if (d.enabled && d.IsRaid() && d.mapId == map->GetId() && d.MatchesDifficulty(map->GetDifficulty()))
+            return &d;
+    return nullptr;
+}
+
 // =====================================================================================================
 // keystones
 // =====================================================================================================
@@ -466,17 +590,73 @@ void Mgr::ClearKeystoneCache(ObjectGuid guid)
 {
     std::lock_guard<std::mutex> g(_keyLock);
     _keys.erase(guid.GetCounter());
+    _raidLevels.erase(guid.GetCounter());
+}
+
+Mgr::RaidLevel Mgr::GetRaidLevel(Player* player)
+{
+    uint32 low = player->GetGUID().GetCounter();
+    {
+        std::lock_guard<std::mutex> g(_keyLock);
+        auto it = _raidLevels.find(low);
+        if (it != _raidLevels.end())
+            return it->second;
+    }
+    RaidLevel rl;
+    rl.level = _raidStartLevel;
+    if (QueryResult r = CharacterDatabase.Query("SELECT `level`, `best_level` FROM `mythic_plus_raid_level` WHERE `guid` = {}", low))
+    {
+        rl.level = std::max<uint8>(2, r->Fetch()[0].Get<uint8>());
+        rl.best = r->Fetch()[1].Get<uint8>();
+    }
+    std::lock_guard<std::mutex> g(_keyLock);
+    _raidLevels[low] = rl;
+    return rl;
+}
+
+void Mgr::SetRaidLevel(ObjectGuid guid, RaidLevel const& rl)
+{
+    {
+        std::lock_guard<std::mutex> g(_keyLock);
+        _raidLevels[guid.GetCounter()] = rl;
+    }
+    CharacterDatabase.Execute("REPLACE INTO `mythic_plus_raid_level` (`guid`, `level`, `best_level`, `updated`) VALUES ({}, {}, {}, {})",
+        guid.GetCounter(), rl.level, rl.best, uint64(GameTime::GetGameTime().count()));
+}
+
+uint8 Mgr::MaxSelectableRaidLevel(Player* player)
+{
+    RaidLevel rl = GetRaidLevel(player);
+    return std::clamp<uint8>(std::max<uint8>(rl.best + 1, _raidStartLevel), 2, _raidMaxLevel);
 }
 
 Keystone Mgr::CreateNewKeystone(uint8 level, uint32 excludeDungeon) const
 {
+    return CreateNewKeystone(nullptr, level, excludeDungeon, 0);
+}
+
+Keystone Mgr::CreateNewKeystone(Player* player, uint8 level, uint32 excludeDungeon, uint8 bracket) const
+{
+    if (!bracket)
+    {
+        if (player)
+            bracket = HomeBracket(player);
+        else if (Dungeon const* ex = GetDungeon(excludeDungeon))
+            bracket = ex->bracket;
+        else
+            bracket = 60;
+    }
     std::vector<uint32> ids;
     for (auto const& [id, d] : _dungeons)
-        if (d.enabled && id != excludeDungeon)
+        if (!d.IsRaid() && d.bracket == bracket && id != excludeDungeon && CanUseDungeon(player, &d))
             ids.push_back(id);
     if (ids.empty())
         for (auto const& [id, d] : _dungeons)
-            if (d.enabled)
+            if (!d.IsRaid() && d.bracket == bracket && CanUseDungeon(player, &d))
+                ids.push_back(id);
+    if (ids.empty()) // nothing in that bracket: fall back to anything the player may run
+        for (auto const& [id, d] : _dungeons)
+            if (!d.IsRaid() && CanUseDungeon(player, &d))
                 ids.push_back(id);
     Keystone k;
     if (ids.empty())
@@ -510,7 +690,7 @@ std::string Mgr::KeystoneText(Keystone const& key) const
     std::ostringstream o;
     o << "|cffa335ee" << (d ? d->name : "unknown dungeon") << " +" << uint32(key.level) << "|r";
     if (d)
-        o << " (timer " << FormatTime(d->timerSec * 1000) << ")";
+        o << " (" << BracketName(d->bracket) << ", timer " << FormatTime(d->timerSec * 1000) << ")";
     return o.str();
 }
 
@@ -546,6 +726,23 @@ bool Mgr::CanStartIn(Player* player, Dungeon const* dungeon, std::string& error)
         error = "Your keystone is for " + dungeon->name + ". Go inside that dungeon first.";
         return false;
     }
+    if (!dungeon->MatchesDifficulty(map->GetDifficulty()))
+    {
+        if (dungeon->IsRaid())
+            error = dungeon->name + " is not set up for this raid size / difficulty.";
+        else
+            error = std::string("Your keystone is for ") + dungeon->name + ": set the dungeon difficulty to " +
+                ((dungeon->difficultyMask & 2) ? "Heroic" : "Normal") + " (portrait menu), reset the instance and enter again.";
+        return false;
+    }
+    if (_requireNoBossKilled)
+        if (InstanceMap* im = map->ToInstanceMap())
+            if (InstanceScript* is = im->GetInstanceScript())
+                if (is->GetCompletedEncounterMask())
+                {
+                    error = "A boss of this instance is already dead (saved lockout). Mythic+ needs a fresh instance: reset it, or wait for the raid lockout.";
+                    return false;
+                }
     if (!player->IsAlive() || player->IsInCombat())
     {
         error = "You must be alive and out of combat.";
@@ -573,6 +770,8 @@ bool Mgr::RequestStart(Player* player, std::string& error)
         error = "Mythic+ is disabled.";
         return false;
     }
+    if (player->GetMap() && player->GetMap()->IsRaid())
+        return RequestRaidStart(player, error);
     Keystone key = GetKeystone(player);
     if (!key.Valid())
     {
@@ -580,9 +779,15 @@ bool Mgr::RequestStart(Player* player, std::string& error)
         return false;
     }
     Dungeon const* d = GetDungeon(key.dungeonId);
-    if (!d || !d->enabled)
+    if (!d || !d->enabled || d->IsRaid())
     {
         error = "Your keystone points to a disabled dungeon. Reroll it at the Keystone Keeper.";
+        return false;
+    }
+    if (!CanUseDungeon(player, d))
+    {
+        error = d->name + " is not unlocked for you yet (level " + std::to_string(d->minLevel) +
+            (UseIpGating() ? ", progression state " + std::to_string(d->reqIpState) : std::string()) + "). Move your keystone to another bracket at the Keystone Keeper.";
         return false;
     }
     if (!CanStartIn(player, d, error))
@@ -607,8 +812,69 @@ bool Mgr::RequestStart(Player* player, std::string& error)
     run->countdownMs = int32(_countdownSec * 1000);
     run->lastCountdownShown = _countdownSec + 1;
     run->timeLimitMs = d->timerSec * 1000;
-    run->hpMult = HealthMultiplier(key.level);
-    run->dmgMult = DamageMultiplier(key.level);
+    run->hpMult = HealthMultiplier(key.level) * d->hpMult;
+    run->dmgMult = DamageMultiplier(key.level) * d->dmgMult;
+    _runs[run->instanceId] = std::move(run);
+    return true;
+}
+
+bool Mgr::RequestRaidStart(Player* player, std::string& error)
+{
+    if (!_enabled || !_raidEnabled)
+    {
+        error = "Mythic+ raids are disabled.";
+        return false;
+    }
+    Map* map = player->GetMap();
+    Dungeon const* d = FindRaidForMap(map);
+    if (!d)
+    {
+        error = "This is not a Mythic+ raid (or not this raid size / difficulty). See .mplus dungeons.";
+        return false;
+    }
+    if (!CanUseDungeon(player, d))
+    {
+        error = d->name + " is not unlocked for you yet (level " + std::to_string(d->minLevel) +
+            (UseIpGating() ? ", progression state " + std::to_string(d->reqIpState) : std::string()) + ").";
+        return false;
+    }
+    if (_raidRequireLeader)
+    {
+        Group* grp = player->GetGroup();
+        if (!grp || grp->GetLeaderGUID() != player->GetGUID())
+        {
+            error = "Only the raid leader can start a Mythic+ raid.";
+            return false;
+        }
+    }
+    if (!CanStartIn(player, d, error))
+        return false;
+
+    RaidLevel rl = GetRaidLevel(player);
+    uint8 level = std::clamp<uint8>(rl.level, 2, MaxSelectableRaidLevel(player));
+    std::lock_guard<std::recursive_mutex> g(_runLock);
+    if (_runs.count(map->GetInstanceId()))
+    {
+        error = "A Mythic+ run is already active in this instance.";
+        return false;
+    }
+    auto run = std::make_unique<Run>();
+    run->raid = true;
+    run->instanceId = map->GetInstanceId();
+    run->mapId = map->GetId();
+    run->dungeon = d;
+    run->level = level;
+    for (uint32 a : GetAffixesForLevel(level))
+        if (std::find(_raidAffixes.begin(), _raidAffixes.end(), a) != _raidAffixes.end())
+            run->affixes.push_back(a);
+    run->ownerGuid = player->GetGUID();
+    run->ownerName = player->GetName();
+    run->status = RUN_COUNTDOWN;
+    run->countdownMs = int32(_countdownSec * 1000);
+    run->lastCountdownShown = _countdownSec + 1;
+    run->timeLimitMs = _raidUseTimer ? d->timerSec * 1000 : 0;
+    run->hpMult = RaidHealthMultiplier(level) * d->hpMult;
+    run->dmgMult = RaidDamageMultiplier(level) * d->dmgMult;
     _runs[run->instanceId] = std::move(run);
     return true;
 }
@@ -656,8 +922,9 @@ void Mgr::StartRun(Map* map, Run* run)
     run->pendingScale.clear();
 
     std::ostringstream o;
-    o << "|cffff8000[Mythic+]|r " << run->dungeon->name << " +" << uint32(run->level) << " has begun! Time limit "
-      << FormatTime(run->timeLimitMs) << ". Affixes: " << AffixNames(run->affixes)
+    o << "|cffff8000[Mythic+]|r " << run->dungeon->name << (run->raid ? " (raid level " : " +") << uint32(run->level) << (run->raid ? ")" : "")
+      << " has begun! " << (run->timeLimitMs ? "Time limit " + FormatTime(run->timeLimitMs) : std::string("No timer"))
+      << ". Affixes: " << AffixNames(run->affixes)
       << ". Enemy health x" << std::fixed;
     o.precision(2);
     o << run->hpMult << ", damage x" << run->dmgMult << ".";
@@ -698,6 +965,25 @@ void Mgr::ScaleCreature(Run* run, Creature* c)
     st.baseHealth = base > 1.f ? uint32(base) : c->GetMaxHealth();
     st.hpMult = run->hpMult;
     st.dmgMult = run->dmgMult;
+    // level scaling (Outland / Northrend normal dungeons raised to 70 / 80): bump the level and carry the
+    // difference of the core's base stats for that level into the health / damage multipliers
+    if (uint8 target = run->dungeon->scaleLevel; target && c->GetLevel() < target)
+    {
+        CreatureTemplate const* ct = c->GetCreatureTemplate();
+        uint8 newLevel = uint8(std::min<uint32>(target + (st.boss ? 2 : 0), DEFAULT_MAX_LEVEL + 3));
+        CreatureBaseStats const* oldS = sObjectMgr->GetCreatureBaseStats(c->GetLevel(), ct->unit_class);
+        CreatureBaseStats const* newS = sObjectMgr->GetCreatureBaseStats(newLevel, ct->unit_class);
+        if (oldS && newS)
+        {
+            float oh = float(oldS->GenerateHealth(ct)), nh = float(newS->GenerateHealth(ct));
+            float od = oldS->GenerateBaseDamage(ct), nd = newS->GenerateBaseDamage(ct);
+            if (oh > 0.f && nh > oh)
+                st.hpMult *= nh / oh;
+            if (od > 0.f && nd > od)
+                st.dmgMult *= nd / od;
+        }
+        c->SetLevel(newLevel);
+    }
     if (Affix const* a = GetAffix(AFFIX_FORTIFIED); a && run->HasAffix(AFFIX_FORTIFIED) && !st.boss)
     {
         st.hpMult *= 1.f + a->p1 / 100.f;
@@ -783,10 +1069,11 @@ void Mgr::OnUnitDied(Unit* unit, Unit* /*killer*/)
     {
         if (run && run->status == RUN_ACTIVE)
         {
+            uint32 pen = run->raid ? _raidDeathPenaltySec : _deathPenaltySec;
             run->deaths++;
-            run->penaltyMs += _deathPenaltySec * 1000;
-            if (_deathPenaltySec)
-                Announce(map, "|cffff8000[Mythic+]|r " + p->GetName() + " died: -" + std::to_string(_deathPenaltySec) + " s (" + std::to_string(run->deaths) + " deaths).", false);
+            run->penaltyMs += pen * 1000;
+            if (pen && run->timeLimitMs)
+                Announce(map, "|cffff8000[Mythic+]|r " + p->GetName() + " died: -" + std::to_string(pen) + " s (" + std::to_string(run->deaths) + " deaths).", false);
         }
         return;
     }
@@ -812,9 +1099,9 @@ void Mgr::OnUnitDied(Unit* unit, Unit* /*killer*/)
     if (boss)
         run->bossesKilled++;
 
-    if (entry == run->dungeon->endBossEntry)
+    if (run->dungeon->endBossEntry && entry == run->dungeon->endBossEntry)
     {
-        FinishRun(map, run, run->TotalElapsedMs() <= run->timeLimitMs ? RESULT_TIMED : RESULT_OVERTIME);
+        FinishRun(map, run, run->InTime() ? RESULT_TIMED : RESULT_OVERTIME);
         return; // the run is erased on the next map update
     }
 
@@ -830,6 +1117,22 @@ void Mgr::OnUnitDied(Unit* unit, Unit* /*killer*/)
     it = run->creatures.find(c->GetGUID());
     if (it != run->creatures.end())
         run->creatures.erase(it);
+}
+
+void Mgr::OnEncounterDone(Map* map, uint32 dungeonCompleted)
+{
+    // the core reports the last encounter of an LFG dungeon (also scripted endings: Culling of Stratholme,
+    // Halls of Reflection, Trial of the Champion...). Rows with end_boss_entry = 0 complete here.
+    if (!dungeonCompleted || !map || !map->IsDungeon())
+        return;
+    std::lock_guard<std::recursive_mutex> g(_runLock);
+    auto it = _runs.find(map->GetInstanceId());
+    if (it == _runs.end())
+        return;
+    Run* run = it->second.get();
+    if (run->status != RUN_ACTIVE || run->dungeon->endBossEntry)
+        return;
+    FinishRun(map, run, run->InTime() ? RESULT_TIMED : RESULT_OVERTIME);
 }
 
 void Mgr::ApplyBolster(Map* map, Run* run, Creature* dead)
@@ -1081,7 +1384,7 @@ void Mgr::UpdateMap(Map* map, uint32 diff)
                         _runs.erase(it);
                         return;
                     }
-            Announce(map, "|cffff8000[Mythic+]|r " + run->ownerName + " activated " + run->dungeon->name + " +" + std::to_string(run->level) +
+            Announce(map, "|cffff8000[Mythic+]|r " + run->ownerName + " activated " + run->dungeon->name + (run->raid ? " at raid level " : " +") + std::to_string(run->level) +
                 ". Affixes: " + AffixNames(run->affixes) + ". Starting in " + std::to_string(_countdownSec) + " seconds...", false);
             run->lastCountdownShown = _countdownSec;
         }
@@ -1108,7 +1411,7 @@ void Mgr::UpdateMap(Map* map, uint32 diff)
 
     if (run->forceComplete)
     {
-        FinishRun(map, run, run->TotalElapsedMs() <= run->timeLimitMs ? RESULT_TIMED : RESULT_OVERTIME);
+        FinishRun(map, run, run->InTime() ? RESULT_TIMED : RESULT_OVERTIME);
         _runs.erase(it);
         return;
     }
@@ -1132,10 +1435,13 @@ void Mgr::UpdateMap(Map* map, uint32 diff)
 
     uint32 total = run->TotalElapsedMs();
     run->announceMs += diff;
-    if (!run->overtimeAnnounced && total > run->timeLimitMs)
+    if (!run->timeLimitMs)
+        ; // untimed raid: no timer messages
+    else if (!run->overtimeAnnounced && total > run->timeLimitMs)
     {
         run->overtimeAnnounced = true;
-        Announce(map, "|cffff8000[Mythic+]|r Time is up! Finish the dungeon anyway for a reward - the keystone will be downgraded.", false);
+        Announce(map, run->raid ? std::string("|cffff8000[Mythic+]|r Time is up! Kill the last boss anyway for a reward - this run will not raise your best raid level.")
+                                : std::string("|cffff8000[Mythic+]|r Time is up! Finish the dungeon anyway for a reward - the keystone will be downgraded."), false);
         Announce(map, "Mythic+ timer expired", true);
     }
     else if (run->announceMs >= 300000 && total < run->timeLimitMs)
@@ -1170,6 +1476,45 @@ void Mgr::FinishRun(Map* map, Run* run, RunResult result)
     run->status = RUN_FINISHED;
     _tainted.insert(run->instanceId);
 
+    if (run->raid)
+    {
+        std::string members;
+        uint32 total = run->TotalElapsedMs();
+        std::ostringstream o;
+        if (result == RESULT_ABANDONED)
+            o << "|cffff8000[Mythic+]|r " << run->dungeon->name << " (raid level " << uint32(run->level) << ") was abandoned.";
+        else
+        {
+            o << "|cffff8000[Mythic+]|r " << run->dungeon->name << " (raid level " << uint32(run->level) << ") cleared in " << FormatTime(total);
+            if (run->timeLimitMs)
+                o << " (limit " << FormatTime(run->timeLimitMs) << ")";
+            o << ", " << run->deaths << " deaths. ";
+            o << (result == RESULT_TIMED ? "|cff1eff00Best raid level updated for everyone inside.|r" : "|cffff2020Over time - best raid level unchanged.|r");
+        }
+        for (auto const& ref : map->GetPlayers())
+            if (Player* p = ref.GetSource())
+            {
+                members += (members.empty() ? "" : ",") + p->GetName();
+                if (result == RESULT_TIMED && !IsBot(p))
+                {
+                    RaidLevel rl = GetRaidLevel(p);
+                    if (run->level > rl.best)
+                    {
+                        rl.best = run->level;
+                        SetRaidLevel(p->GetGUID(), rl);
+                    }
+                }
+            }
+        Announce(map, o.str(), false);
+        if (result != RESULT_ABANDONED)
+        {
+            Announce(map, result == RESULT_TIMED ? std::string("Mythic+ raid cleared!") : std::string("Mythic+ raid cleared (over time)"), true);
+            GiveRewards(map, run, result, result == RESULT_TIMED ? 1 : -1);
+        }
+        SaveRunLog(run, result, 0, members);
+        return;
+    }
+
     int32 change = 0;
     uint32 total = run->TotalElapsedMs();
     if (result == RESULT_TIMED)
@@ -1190,7 +1535,7 @@ void Mgr::FinishRun(Map* map, Run* run, RunResult result)
     nk.dungeonId = run->dungeon->id;
     nk.level = uint8(newLevel);
     if (result != RESULT_ABANDONED && _randomizeDungeon)
-        nk = CreateNewKeystone(uint8(newLevel), run->dungeon->id);
+        nk = CreateNewKeystone(ObjectAccessor::FindPlayer(run->ownerGuid), uint8(newLevel), run->dungeon->id, run->dungeon->bracket);
     if (Player* owner = ObjectAccessor::FindPlayer(run->ownerGuid))
         SetKeystone(owner, nk);
     else
@@ -1245,6 +1590,8 @@ void Mgr::GiveRewards(Map* map, Run* run, RunResult result, int32 keyChange)
     if (!tier || run->dungeon->lootPool.empty())
         return;
     uint32 count = result == RESULT_TIMED ? _itemsPerPlayer + (keyChange >= 2 ? _bonusItemsForPlus2 : 0) : _overtimeItems;
+    if (run->raid)
+        count = result == RESULT_TIMED ? _raidItemsPerPlayer : _raidOvertimeItems;
     if (!count)
         return;
 
@@ -1336,7 +1683,7 @@ extern "C" int MythicPlusApi_GrantOrBumpKey(Player* player, uint8 maxBumpLevel, 
     Keystone key = sMythicPlus->GetKeystone(player);
     if (!key.Valid())
     {
-        Keystone k = sMythicPlus->CreateNewKeystone(sMythicPlus->_startLevel);
+        Keystone k = sMythicPlus->CreateNewKeystone(player, sMythicPlus->_startLevel);
         if (!k.Valid())
             return 0;
         sMythicPlus->SetKeystone(player, k);
@@ -1347,6 +1694,15 @@ extern "C" int MythicPlusApi_GrantOrBumpKey(Player* player, uint8 maxBumpLevel, 
     if (key.level >= cap)
         return 0;
     key.level = uint8(key.level + 1);
+    // a key from an older era moves to the player's current bracket (e.g. a Classic key bumped by a Northrend world quest)
+    Dungeon const* kd = sMythicPlus->GetDungeon(key.dungeonId);
+    uint8 home = sMythicPlus->HomeBracket(player);
+    if (!kd || kd->bracket < home || !sMythicPlus->CanUseDungeon(player, kd))
+    {
+        Keystone moved = sMythicPlus->CreateNewKeystone(player, key.level, 0, home);
+        if (moved.Valid())
+            key = moved;
+    }
     sMythicPlus->SetKeystone(player, key);
     write(sMythicPlus->KeystoneText(key));
     return 2;

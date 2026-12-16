@@ -44,6 +44,16 @@ MythicPlus.AllowReroll = 1
 MythicPlus.AffixWeekOffset = 0
 MythicPlus.ForceAffixes = ""
 
+#    MythicPlus.Gating                  - which dungeons / raids a character may get keys for and start:
+#                                          "auto"  = mod-individual-progression state when IP is installed (its quests 66001+ exist), else level
+#                                          "ip"    = always IP state (plus mythic_plus_dungeons.min_level)
+#                                          "level" = only mythic_plus_dungeons.min_level (68 Outland, 78 Northrend, 70/80 heroics and raids)
+#                                         The keystone bracket (Classic / Outland / Northrend) follows: a new key goes to the highest unlocked
+#                                         bracket, the Keeper and ".mplus bracket 60|70|80" move it to another unlocked one.
+#    MythicPlus.RequireNoBossKilled     - 1 = refuse to start where a boss is already dead (saved raid lockout / partly cleared instance)
+MythicPlus.Gating = "auto"
+MythicPlus.RequireNoBossKilled = 1
+
 ########################################
 #  Creature scaling
 ########################################
@@ -75,6 +85,43 @@ MythicPlus.Loot.ItemsWhenOvertime = 1
 MythicPlus.Loot.BotsReceiveLoot = 0
 MythicPlus.Loot.MailIfBagsFull = 1
 
+###################################################################################################
+#  MYTHIC+ RAIDS  (Molten Core ... Sunwell, Naxxramas ... Ruby Sanctum; rows kind = 1 in mythic_plus_dungeons)
+#    No keystone: every character has a raid level (Keeper menu or ".mplus raid level N", up to best timed + 1).
+#    The raid leader starts it inside a fresh raid instance with ".mplus raid start" (or .mplus start / the keystone token).
+#    The run completes when the raid's last boss dies; a run within the timer raises "best" for everyone inside.
+#    Raid lockouts stay as they are, so each raid can be done once per lockout - effectively a weekly Mythic+ raid.
+#
+#    MythicPlus.Raid.Enable               - 1 = on
+#    MythicPlus.Raid.StartLevel           - raid level a character starts with
+#    MythicPlus.Raid.MaxLevel             - highest raid level
+#    MythicPlus.Raid.BaseHealthMultiplier - enemy health at raid level 1 (tune down for a small group of humans + playerbots)
+#    MythicPlus.Raid.BaseDamageMultiplier - enemy damage at raid level 1
+#    MythicPlus.Raid.HealthPerLevel       - +x enemy health per raid level, compounding (0.05 = +5%)
+#    MythicPlus.Raid.DamagePerLevel       - +x enemy damage per raid level, compounding
+#    MythicPlus.Raid.Affixes              - affix ids allowed in raids (from this week's rotation): 1 Fortified, 2 Tyrannical,
+#                                           4 Raging, 8 Grievous. 3/5/6/7/9 (Bolstering, Sanguine, Bursting, Explosive, Quaking) are
+#                                           off by default because they punish 25-man trash packs and bot pathing hard. "" = none.
+#    MythicPlus.Raid.ItemsPerPlayer       - tier items per human player for a timed clear (from that raid's loot)
+#    MythicPlus.Raid.ItemsWhenOvertime    - items for a clear after the timer
+#    MythicPlus.Raid.DeathPenaltySeconds  - seconds added per death (0 = none; raids wipe and run back)
+#    MythicPlus.Raid.UseTimer             - 0 = raids have no timer (every clear counts as timed)
+#    MythicPlus.Raid.RequireRaidLeader    - 1 = only the group / raid leader may start
+###################################################################################################
+MythicPlus.Raid.Enable = 1
+MythicPlus.Raid.StartLevel = 2
+MythicPlus.Raid.MaxLevel = 20
+MythicPlus.Raid.BaseHealthMultiplier = 1.0
+MythicPlus.Raid.BaseDamageMultiplier = 1.0
+MythicPlus.Raid.HealthPerLevel = 0.05
+MythicPlus.Raid.DamagePerLevel = 0.04
+MythicPlus.Raid.Affixes = "1,2,4,8"
+MythicPlus.Raid.ItemsPerPlayer = 1
+MythicPlus.Raid.ItemsWhenOvertime = 1
+MythicPlus.Raid.DeathPenaltySeconds = 0
+MythicPlus.Raid.UseTimer = 1
+MythicPlus.Raid.RequireRaidLeader = 1
+
 ########################################
 #  Random bonuses (world.mythic_plus_bonus_pool)
 ########################################
@@ -104,3 +151,9 @@ MythicPlus.Bonus.ExplicitItemsRollAnywhere = 1
 MythicPlus.Bonus.ExplicitItemsChance = 50
 MythicPlus.Bonus.AnnounceProcs = 0
 MythicPlus.Bonus.StatEnchantSlots = "7,8,5"
+
+#    MythicPlus.Bonus.ProcReferenceItemLevel - bonus rows with ilvl_scaling = 1 multiply their flat_value by
+#                                              (item level / this), never below 1x: an ilvl 70 item = 1x, ilvl 140 = 2x
+#    MythicPlus.Bonus.ProcScaleMax           - cap for that multiplier
+MythicPlus.Bonus.ProcReferenceItemLevel = 70
+MythicPlus.Bonus.ProcScaleMax = 5.0

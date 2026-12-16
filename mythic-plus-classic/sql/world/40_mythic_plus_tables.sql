@@ -2,13 +2,21 @@
 -- Import into acore_world FIRST (before 41..45). Re-runnable: tables are created if missing, seed rows replaced.
 
 CREATE TABLE IF NOT EXISTS `mythic_plus_dungeons` (
-  `id`             INT UNSIGNED     NOT NULL,
-  `name`           VARCHAR(64)      NOT NULL DEFAULT '',
-  `map_id`         INT UNSIGNED     NOT NULL,
-  `end_boss_entry` INT UNSIGNED     NOT NULL COMMENT 'killing this creature completes the key',
-  `timer_sec`      INT UNSIGNED     NOT NULL DEFAULT 1800,
-  `boss_entries`   VARCHAR(255)     NOT NULL DEFAULT '' COMMENT 'comma list, informational (.mplus status)',
-  `enabled`        TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  `id`              INT UNSIGNED     NOT NULL COMMENT '1-199 generated (41_*.sql), 200+ your own rows',
+  `name`            VARCHAR(64)      NOT NULL DEFAULT '',
+  `map_id`          INT UNSIGNED     NOT NULL,
+  `end_boss_entry`  INT UNSIGNED     NOT NULL COMMENT 'killing this creature completes the run; 0 = complete on the last-encounter event (scripted endings)',
+  `timer_sec`       INT UNSIGNED     NOT NULL DEFAULT 1800 COMMENT '0 = no timer (raids)',
+  `boss_entries`    VARCHAR(512)     NOT NULL DEFAULT '' COMMENT 'comma list: Tyrannical targets, boss counter',
+  `enabled`         TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  `kind`            TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0 dungeon (keystone), 1 raid (raid level)',
+  `difficulty_mask` TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'bit 1<<map difficulty: 1 normal/10N, 2 heroic/25N, 4 10H, 8 25H; 0 = any',
+  `bracket`         TINYINT UNSIGNED NOT NULL DEFAULT 60 COMMENT 'keystone bracket: 60 Classic, 70 Outland, 80 Northrend',
+  `req_ip_state`    TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'mod-individual-progression state needed (IP gating mode)',
+  `min_level`       TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'character level needed for a key / raid start',
+  `scale_level`     TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'raise lower-level enemies to this level (health/damage follow); 0 = keep',
+  `hp_mult`         FLOAT            NOT NULL DEFAULT 1 COMMENT 'extra health multiplier for this row (on top of the level scaling)',
+  `dmg_mult`        FLOAT            NOT NULL DEFAULT 1 COMMENT 'extra damage multiplier for this row',
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='mod-mythic-plus-classic';
 
@@ -70,6 +78,9 @@ CREATE TABLE IF NOT EXISTS `mythic_plus_bonus_pool` (
   `item_subclass_mask`  INT UNSIGNED     NOT NULL DEFAULT 0 COMMENT 'bit (1<<subclass), 0 = any',
   `inventory_type_mask` INT UNSIGNED     NOT NULL DEFAULT 0 COMMENT 'bit (1<<InventoryType), 0 = any',
   `item_entries`        VARCHAR(1024)    NOT NULL DEFAULT '' COMMENT 'comma list of base or tier entries; if set ONLY these items',
+  `min_req_level`       TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'only items whose RequiredLevel is >= this (0 = no bound)',
+  `max_req_level`       TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'only items whose RequiredLevel is <= this (0 = no bound)',
+  `ilvl_scaling`        TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '1 = flat_value is multiplied by item level / MythicPlus.Bonus.ProcReferenceItemLevel',
   `min_key_level`       TINYINT UNSIGNED NOT NULL DEFAULT 0,
   `weight`              INT UNSIGNED     NOT NULL DEFAULT 100,
   `enabled`             TINYINT UNSIGNED NOT NULL DEFAULT 1,
@@ -85,6 +96,34 @@ CREATE TABLE IF NOT EXISTS `mythic_plus_testkit` (
   `comment`    VARCHAR(255)     NOT NULL DEFAULT '',
   PRIMARY KEY (`sort`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='mod-mythic-plus-classic: items handed out by .mplus testkit';
+
+-- ---------------------------------------------------------------------------------------------------
+-- UPGRADE from the Classic-only version: add the new columns to existing tables (idempotent, MySQL 8 and
+-- MariaDB). Fresh installs already have them from the CREATE TABLE statements above, so these do nothing.
+-- ---------------------------------------------------------------------------------------------------
+SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE `mythic_plus_dungeons` ADD COLUMN `kind` TINYINT UNSIGNED NOT NULL DEFAULT 0', 'DO 0') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mythic_plus_dungeons' AND COLUMN_NAME = 'kind');
+PREPARE mp_st FROM @s; EXECUTE mp_st; DEALLOCATE PREPARE mp_st;
+SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE `mythic_plus_dungeons` ADD COLUMN `difficulty_mask` TINYINT UNSIGNED NOT NULL DEFAULT 0', 'DO 0') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mythic_plus_dungeons' AND COLUMN_NAME = 'difficulty_mask');
+PREPARE mp_st FROM @s; EXECUTE mp_st; DEALLOCATE PREPARE mp_st;
+SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE `mythic_plus_dungeons` ADD COLUMN `bracket` TINYINT UNSIGNED NOT NULL DEFAULT 60', 'DO 0') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mythic_plus_dungeons' AND COLUMN_NAME = 'bracket');
+PREPARE mp_st FROM @s; EXECUTE mp_st; DEALLOCATE PREPARE mp_st;
+SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE `mythic_plus_dungeons` ADD COLUMN `req_ip_state` TINYINT UNSIGNED NOT NULL DEFAULT 0', 'DO 0') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mythic_plus_dungeons' AND COLUMN_NAME = 'req_ip_state');
+PREPARE mp_st FROM @s; EXECUTE mp_st; DEALLOCATE PREPARE mp_st;
+SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE `mythic_plus_dungeons` ADD COLUMN `min_level` TINYINT UNSIGNED NOT NULL DEFAULT 0', 'DO 0') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mythic_plus_dungeons' AND COLUMN_NAME = 'min_level');
+PREPARE mp_st FROM @s; EXECUTE mp_st; DEALLOCATE PREPARE mp_st;
+SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE `mythic_plus_dungeons` ADD COLUMN `scale_level` TINYINT UNSIGNED NOT NULL DEFAULT 0', 'DO 0') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mythic_plus_dungeons' AND COLUMN_NAME = 'scale_level');
+PREPARE mp_st FROM @s; EXECUTE mp_st; DEALLOCATE PREPARE mp_st;
+SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE `mythic_plus_dungeons` ADD COLUMN `hp_mult` FLOAT NOT NULL DEFAULT 1', 'DO 0') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mythic_plus_dungeons' AND COLUMN_NAME = 'hp_mult');
+PREPARE mp_st FROM @s; EXECUTE mp_st; DEALLOCATE PREPARE mp_st;
+SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE `mythic_plus_dungeons` ADD COLUMN `dmg_mult` FLOAT NOT NULL DEFAULT 1', 'DO 0') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mythic_plus_dungeons' AND COLUMN_NAME = 'dmg_mult');
+PREPARE mp_st FROM @s; EXECUTE mp_st; DEALLOCATE PREPARE mp_st;
+SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE `mythic_plus_bonus_pool` ADD COLUMN `min_req_level` TINYINT UNSIGNED NOT NULL DEFAULT 0', 'DO 0') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mythic_plus_bonus_pool' AND COLUMN_NAME = 'min_req_level');
+PREPARE mp_st FROM @s; EXECUTE mp_st; DEALLOCATE PREPARE mp_st;
+SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE `mythic_plus_bonus_pool` ADD COLUMN `max_req_level` TINYINT UNSIGNED NOT NULL DEFAULT 0', 'DO 0') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mythic_plus_bonus_pool' AND COLUMN_NAME = 'max_req_level');
+PREPARE mp_st FROM @s; EXECUTE mp_st; DEALLOCATE PREPARE mp_st;
+SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE `mythic_plus_bonus_pool` ADD COLUMN `ilvl_scaling` TINYINT UNSIGNED NOT NULL DEFAULT 0', 'DO 0') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mythic_plus_bonus_pool' AND COLUMN_NAME = 'ilvl_scaling');
+PREPARE mp_st FROM @s; EXECUTE mp_st; DEALLOCATE PREPARE mp_st;
+ALTER TABLE `mythic_plus_dungeons` MODIFY `boss_entries` VARCHAR(512) NOT NULL DEFAULT '';
 
 DELETE FROM `mythic_plus_affixes`;
 INSERT INTO `mythic_plus_affixes` (`id`, `name`, `description`, `min_level`, `enabled`, `param1`, `param2`, `param3`, `spell_id`) VALUES

@@ -83,3 +83,64 @@ INSERT INTO `mythic_plus_testkit` (`sort`, `item_entry`, `tier`, `bonus_id`, `co
 (7, 11684, 0, 5, 'Ironfoe + Echoing Blow'),
 (8, 18717, 3, 5, 'Hammer of the Grand Crusader TIER 3 (1187173) + Echoing Blow'),
 (9, 13505, 0, 5, 'Runeblade of Baron Rivendare + Echoing Blow');
+
+-- ===== Outland / Northrend bands (added for Burning Crusade / Wrath scaling) =====
+-- Stat rows now come in item-level bands, chosen by the item's RequiredLevel (tier copies keep the base item's):
+--   min_req_level / max_req_level  0 = no bound.  Classic rows 20-36: up to 60, Outland rows 50-68: 61-70,
+--   Northrend rows 69-99: 71-80.  Your own rows (100+) without a band roll on everything, as before.
+-- ilvl_scaling = 1: flat_value is multiplied by (item level / MythicPlus.Bonus.ProcReferenceItemLevel), capped by
+--   MythicPlus.Bonus.ProcScaleMax, so the same proc row hits harder on an ilvl 226 item than on an ilvl 63 one.
+UPDATE `mythic_plus_bonus_pool` SET `max_req_level` = 60 WHERE `bonus_id` BETWEEN 20 AND 36;
+UPDATE `mythic_plus_bonus_pool` SET `max_req_level` = 70 WHERE `bonus_id` BETWEEN 40 AND 42;
+UPDATE `mythic_plus_bonus_pool` SET `ilvl_scaling` = 1 WHERE `bonus_id` < 20 AND `type` IN (2, 3, 6);
+INSERT INTO `mythic_plus_bonus_pool` (`bonus_id`, `name`, `description`, `type`, `enchant_id`, `item_class`, `item_subclass_mask`, `min_key_level`, `weight`, `min_req_level`, `max_req_level`, `comment`) VALUES
+(50, '+15 Strength', 'Random stat: +15 Strength.', 1, 684, 4, 0, 0, 100, 61, 70, 'Outland band'),
+(51, '+15 Strength', 'Random stat: +15 Strength.', 1, 684, 2, 0, 0, 100, 61, 70, 'Outland band'),
+(52, '+15 Agility', 'Random stat: +15 Agility.', 1, 883, 4, 0, 0, 100, 61, 70, 'Outland band'),
+(53, '+15 Agility', 'Random stat: +15 Agility.', 1, 883, 2, 0, 0, 100, 61, 70, 'Outland band'),
+(54, '+18 Stamina', 'Random stat: +18 Stamina.', 1, 1071, -1, 0, 0, 100, 61, 70, 'Outland band'),
+(55, '+15 Intellect', 'Random stat: +15 Intellect.', 1, 1118, 4, 0, 0, 100, 61, 70, 'Outland band'),
+(56, '+15 Spirit', 'Random stat: +15 Spirit.', 1, 1144, 4, 0, 0, 100, 61, 70, 'Outland band'),
+(57, '+20 Spell Power', 'Random stat: +20 Spell Power.', 1, 2323, -1, 0, 0, 100, 61, 70, 'Outland band'),
+(58, '+30 Attack Power', 'Random stat: +30 Attack Power.', 1, 1596, -1, 0, 0, 100, 61, 70, 'Outland band'),
+(59, '+16 Critical Strike Rating', 'Random stat: +16 Critical Strike Rating.', 1, 2773, -1, 0, 4, 100, 61, 70, 'Outland band'),
+(60, '+15 Hit Rating', 'Random stat: +15 Hit Rating.', 1, 2935, -1, 0, 4, 100, 61, 70, 'Outland band'),
+(61, '+15 Haste Rating', 'Random stat: +15 Haste Rating.', 1, 3825, -1, 0, 4, 100, 61, 70, 'Outland band'),
+(62, '+15 Expertise Rating', 'Random stat: +15 Expertise Rating.', 1, 3231, -1, 0, 4, 100, 61, 70, 'Outland band'),
+(63, '+15 Resilience Rating', 'Random stat: +15 Resilience Rating.', 1, 2933, 4, 0, 0, 100, 61, 70, 'Outland band'),
+(64, '+15 Defense Rating', 'Random stat: +15 Defense Rating.', 1, 1950, 4, 88, 0, 100, 61, 70, 'Outland band'),
+(65, '+14 Armor Penetration Rating', 'Random stat: +14 Armor Penetration Rating.', 1, 3652, -1, 0, 4, 100, 61, 70, 'Outland band'),
+(66, 'Mongoose', 'Weapon enchant Mongoose (Agility and attack speed proc).', 1, 2673, 2, 0, 7, 100, 61, 70, 'Outland band'),
+(67, 'Executioner', 'Weapon enchant Executioner (armor penetration proc).', 1, 3225, 2, 0, 7, 100, 61, 70, 'Outland band'),
+(68, 'Spellsurge', 'Weapon enchant Spellsurge (party mana proc).', 1, 2674, 2, 0, 7, 100, 61, 70, 'Outland band'),
+(69, '+25 Strength', 'Random stat: +25 Strength.', 1, 1052, 4, 0, 0, 100, 71, 80, 'Northrend band'),
+(70, '+25 Strength', 'Random stat: +25 Strength.', 1, 1052, 2, 0, 0, 100, 71, 80, 'Northrend band'),
+(71, '+25 Agility', 'Random stat: +25 Agility.', 1, 1102, 4, 0, 0, 100, 71, 80, 'Northrend band'),
+(72, '+25 Agility', 'Random stat: +25 Agility.', 1, 1102, 2, 0, 0, 100, 71, 80, 'Northrend band'),
+(73, '+30 Stamina', 'Random stat: +30 Stamina.', 1, 1083, -1, 0, 0, 100, 71, 80, 'Northrend band'),
+(74, '+25 Intellect', 'Random stat: +25 Intellect.', 1, 1128, 4, 0, 0, 100, 71, 80, 'Northrend band'),
+(75, '+25 Spirit', 'Random stat: +25 Spirit.', 1, 1154, 4, 0, 0, 100, 71, 80, 'Northrend band'),
+(76, '+30 Spell Power', 'Random stat: +30 Spell Power.', 1, 2332, -1, 0, 0, 100, 71, 80, 'Northrend band'),
+(77, '+50 Attack Power', 'Random stat: +50 Attack Power.', 1, 1606, -1, 0, 0, 100, 71, 80, 'Northrend band'),
+(78, '+20 Critical Strike Rating', 'Random stat: +20 Critical Strike Rating.', 1, 3527, -1, 0, 0, 100, 71, 80, 'Northrend band'),
+(79, '+20 Hit Rating', 'Random stat: +20 Hit Rating.', 1, 3234, -1, 0, 0, 100, 71, 80, 'Northrend band'),
+(80, '+20 Haste Rating', 'Random stat: +20 Haste Rating.', 1, 3531, -1, 0, 0, 100, 71, 80, 'Northrend band'),
+(81, '+20 Armor Penetration Rating', 'Random stat: +20 Armor Penetration Rating.', 1, 3525, -1, 0, 4, 100, 71, 80, 'Northrend band'),
+(82, '+20 Expertise Rating', 'Random stat: +20 Expertise Rating.', 1, 3524, -1, 0, 4, 100, 71, 80, 'Northrend band'),
+(83, '+20 Resilience Rating', 'Random stat: +20 Resilience Rating.', 1, 3245, 4, 0, 0, 100, 71, 80, 'Northrend band'),
+(84, '+20 Defense Rating', 'Random stat: +20 Defense Rating.', 1, 1952, 4, 88, 0, 100, 71, 80, 'Northrend band'),
+(85, '+20 Dodge Rating', 'Random stat: +20 Dodge Rating.', 1, 3522, 4, 0, 0, 100, 71, 80, 'Northrend band'),
+(86, '+20 Parry Rating', 'Random stat: +20 Parry Rating.', 1, 3523, 4, 88, 0, 100, 71, 80, 'Northrend band'),
+(87, '+34 Critical Strike Rating', 'Random stat: +34 Critical Strike Rating.', 1, 3738, -1, 0, 10, 100, 71, 80, 'Northrend band'),
+(88, '+34 Haste Rating', 'Random stat: +34 Haste Rating.', 1, 3739, -1, 0, 10, 100, 71, 80, 'Northrend band'),
+(89, '+34 Hit Rating', 'Random stat: +34 Hit Rating.', 1, 3742, -1, 0, 10, 100, 71, 80, 'Northrend band'),
+(90, '+34 Armor Penetration Rating', 'Random stat: +34 Armor Penetration Rating.', 1, 3745, -1, 0, 10, 100, 71, 80, 'Northrend band'),
+(91, '+40 Strength', 'Random stat: +40 Strength.', 1, 1067, -1, 0, 10, 100, 71, 80, 'Northrend band'),
+(92, '+40 Agility', 'Random stat: +40 Agility.', 1, 1117, -1, 0, 10, 100, 71, 80, 'Northrend band'),
+(93, '+40 Intellect', 'Random stat: +40 Intellect.', 1, 1143, -1, 0, 10, 100, 71, 80, 'Northrend band'),
+(94, '+50 Spell Power', 'Random stat: +50 Spell Power.', 1, 3830, -1, 0, 10, 100, 71, 80, 'Northrend band'),
+(95, '+70 Attack Power', 'Random stat: +70 Attack Power.', 1, 1616, -1, 0, 10, 100, 71, 80, 'Northrend band'),
+(96, 'Berserking', 'Weapon enchant Berserking (attack power proc).', 1, 3789, 2, 0, 7, 100, 71, 80, 'Northrend band'),
+(97, 'Black Magic', 'Weapon enchant Black Magic (haste proc on spells).', 1, 3790, 2, 0, 7, 100, 71, 80, 'Northrend band'),
+(98, 'Icebreaker', 'Weapon enchant Icebreaker (fire damage proc).', 1, 3239, 2, 0, 7, 100, 71, 80, 'Northrend band'),
+(99, 'Blood Draining', 'Weapon enchant Blood Draining (heal proc at low health).', 1, 3870, 2, 0, 10, 100, 71, 80, 'Northrend band');

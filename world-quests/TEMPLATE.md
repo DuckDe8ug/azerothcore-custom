@@ -12,7 +12,7 @@ Keep your own rows safe from updates. `52_wq_pool_seed.sql` resets the shipped r
 
 | Column | Meaning |
 |---|---|
-| `quest_id` | 911100-911199 vanilla, 911200-911249 Outland, 911250-911299 Northrend. Must be unique. |
+| `quest_id` | 911100-911199 vanilla, 911200-911249 Outland, 911250-911299 Northrend. Must be unique. Shipped rows use 911101-911142, 911201-911248 and 911251-911299, so free ones are 911143-911199 (vanilla), 911200 and 911249 (Outland), 911250 (Northrend); for more, use 911310-911399 (outside the emissary rows) and set `era` accordingly. |
 | `enabled` | 0 removes it from rotation and from `quest_template` (after 53) |
 | `era` | 0 Azeroth (lvl 60), 1 Outland, 2 Northrend: decides gating and which daily slots it competes for |
 | `zone_id` / `zone_name` | AreaTable zone id (quest log header) and the name used in texts and `.wq status` |
@@ -24,7 +24,7 @@ Keep your own rows safe from updates. `52_wq_pool_seed.sql` resets the shipped r
 | `target_entries` | kill: the rare's creature entry. camp: comma list where the **first** entry is the counter and the rest also count (module credit) |
 | `target_count` | camp: kills needed |
 | `item_entry` / `item_count` | collect: the item and amount (removed on turn-in) |
-| `event_id` | defend: row in `wq_defend_event` |
+| `event_id` | defend: row in `wq_defend_event` (shipped 1-9; the seed resets 1-99, so use 100+ for your own) |
 | `min_level` | normal quest min level (era gating comes on top) |
 | `reward_gold` | gold, paid by the quest itself |
 | `reward_marks` | Black Market Marks (item 99100), paid by the quest itself |
