@@ -1,0 +1,63 @@
+##################################################################################
+#
+#  BOT-LEARNING (self-learning DPS target choice)
+#  Added by the bot-learning patch. Read at startup and on ".reload config".
+#
+#  Playerbots.Learning.Enable
+#     Master switch. 0 = feature off, the normal playerbots target rules run and
+#     the learned table is not read (it stays in the database). 1 = on.
+#     Default: 0
+#
+#  Playerbots.Learning.Freeze
+#     Only used when Enable = 1. 1 = stop learning but keep using the saved
+#     scores: no exploration, no score updates, no saves. 0 = keep learning.
+#     Default: 0
+#
+#  Playerbots.Learning.Epsilon
+#     Share of new decisions that try a non-best policy while learning.
+#     Default: 0.10
+#
+#  Playerbots.Learning.MinSamples
+#     A policy must have been used in this many scored fights in a situation
+#     before it can be picked as "best". Until then the normal rule is used.
+#     Default: 5
+#
+#  Playerbots.Learning.TimeWeight / DeathWeight / ThreatPullWeight
+#     Fight score = -(TimeWeight * seconds / enemies)
+#                   -(DeathWeight * group deaths)
+#                   -(ThreatPullWeight * enemies the bot pulled off a living tank)
+#     Higher is better. Defaults: 1.0 / 30.0 / 5.0
+#
+#  Playerbots.Learning.SaveIntervalSeconds
+#     How often changed scores are written to playerbots_learning_target
+#     (also saved on clean shutdown). Minimum 30. Default: 300
+#
+#  Playerbots.Learning.GroupOnly
+#     1 = only bots in a group learn and use learned policies. Default: 1
+#
+#  Playerbots.Learning.MinFightSeconds / MaxFightSeconds
+#     Fights shorter or longer than this are not scored. Defaults: 3 / 300
+#
+#  Playerbots.Learning.CombatGraceMs
+#     Re-entering combat within this time counts as the same fight (chain
+#     pulls). Default: 2000
+#
+#  Playerbots.Learning.LogDecisions
+#     1 = log every policy choice and every scored fight to the "playerbots"
+#     log. For the test realm only. Default: 0
+#
+##################################################################################
+
+Playerbots.Learning.Enable = 0
+Playerbots.Learning.Freeze = 0
+Playerbots.Learning.Epsilon = 0.10
+Playerbots.Learning.MinSamples = 5
+Playerbots.Learning.TimeWeight = 1.0
+Playerbots.Learning.DeathWeight = 30.0
+Playerbots.Learning.ThreatPullWeight = 5.0
+Playerbots.Learning.SaveIntervalSeconds = 300
+Playerbots.Learning.GroupOnly = 1
+Playerbots.Learning.MinFightSeconds = 3
+Playerbots.Learning.MaxFightSeconds = 300
+Playerbots.Learning.CombatGraceMs = 2000
+Playerbots.Learning.LogDecisions = 0

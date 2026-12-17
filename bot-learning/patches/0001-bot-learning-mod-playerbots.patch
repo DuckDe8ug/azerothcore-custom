@@ -1,0 +1,975 @@
+diff --git a/conf/playerbots.conf.dist b/conf/playerbots.conf.dist
+index 597c45d..be5db7a 100644
+--- a/conf/playerbots.conf.dist
++++ b/conf/playerbots.conf.dist
+@@ -2789,3 +2789,67 @@ Playerbots.TargetPosRecalcDistance = 0.1
+ 
+ # Allow bots to be summoned near innkeepers
+ Playerbots.SummonAtInnkeepersEnabled = 1
++
++##################################################################################
++#
++#  BOT-LEARNING (self-learning DPS target choice)
++#  Added by the bot-learning patch. Read at startup and on ".reload config".
++#
++#  Playerbots.Learning.Enable
++#     Master switch. 0 = feature off, the normal playerbots target rules run and
++#     the learned table is not read (it stays in the database). 1 = on.
++#     Default: 0
++#
++#  Playerbots.Learning.Freeze
++#     Only used when Enable = 1. 1 = stop learning but keep using the saved
++#     scores: no exploration, no score updates, no saves. 0 = keep learning.
++#     Default: 0
++#
++#  Playerbots.Learning.Epsilon
++#     Share of new decisions that try a non-best policy while learning.
++#     Default: 0.10
++#
++#  Playerbots.Learning.MinSamples
++#     A policy must have been used in this many scored fights in a situation
++#     before it can be picked as "best". Until then the normal rule is used.
++#     Default: 5
++#
++#  Playerbots.Learning.TimeWeight / DeathWeight / ThreatPullWeight
++#     Fight score = -(TimeWeight * seconds / enemies)
++#                   -(DeathWeight * group deaths)
++#                   -(ThreatPullWeight * enemies the bot pulled off a living tank)
++#     Higher is better. Defaults: 1.0 / 30.0 / 5.0
++#
++#  Playerbots.Learning.SaveIntervalSeconds
++#     How often changed scores are written to playerbots_learning_target
++#     (also saved on clean shutdown). Minimum 30. Default: 300
++#
++#  Playerbots.Learning.GroupOnly
++#     1 = only bots in a group learn and use learned policies. Default: 1
++#
++#  Playerbots.Learning.MinFightSeconds / MaxFightSeconds
++#     Fights shorter or longer than this are not scored. Defaults: 3 / 300
++#
++#  Playerbots.Learning.CombatGraceMs
++#     Re-entering combat within this time counts as the same fight (chain
++#     pulls). Default: 2000
++#
++#  Playerbots.Learning.LogDecisions
++#     1 = log every policy choice and every scored fight to the "playerbots"
++#     log. For the test realm only. Default: 0
++#
++##################################################################################
++
++Playerbots.Learning.Enable = 0
++Playerbots.Learning.Freeze = 0
++Playerbots.Learning.Epsilon = 0.10
++Playerbots.Learning.MinSamples = 5
++Playerbots.Learning.TimeWeight = 1.0
++Playerbots.Learning.DeathWeight = 30.0
++Playerbots.Learning.ThreatPullWeight = 5.0
++Playerbots.Learning.SaveIntervalSeconds = 300
++Playerbots.Learning.GroupOnly = 1
++Playerbots.Learning.MinFightSeconds = 3
++Playerbots.Learning.MaxFightSeconds = 300
++Playerbots.Learning.CombatGraceMs = 2000
++Playerbots.Learning.LogDecisions = 0
+diff --git a/src/Ai/Base/Value/DpsTargetValue.cpp b/src/Ai/Base/Value/DpsTargetValue.cpp
+index e9d0062..1fa5498 100644
+--- a/src/Ai/Base/Value/DpsTargetValue.cpp
++++ b/src/Ai/Base/Value/DpsTargetValue.cpp
+@@ -8,6 +8,7 @@
+ #include "PlayerbotAIConfig.h"
+ #include "Playerbots.h"
+ #include "Strategy.h"
++#include "BotTargetLearning.h"  // bot-learning
+ 
+ class FindMaxThreatGapTargetStrategy : public FindTargetStrategy
+ {
+@@ -270,6 +271,115 @@ protected:
+     float targetExpectedLifeTime;
+ };
+ 
++// ---------------------------------------------------------------------------
++// bot-learning: alternative DPS target policies the learner can choose from.
++// They keep the same guards as the existing strategies: dead units are
++// skipped, the moon-marked (crowd control) target is skipped, and a
++// high-priority target (skull icon or "prioritized targets") always wins.
++// ---------------------------------------------------------------------------
++class LearnedPolicyTargetStrategy : public FindTargetStrategy
++{
++public:
++    LearnedPolicyTargetStrategy(PlayerbotAI* botAI) : FindTargetStrategy(botAI) {}
++
++    void CheckAttacker(Unit* attacker, ThreatManager* /*threatMgr*/) override
++    {
++        if (Group* group = botAI->GetBot()->GetGroup())
++        {
++            ObjectGuid guid = group->GetTargetIcon(4);
++            if (guid && attacker->GetGUID() == guid)
++                return;
++        }
++        if (!attacker->IsAlive())
++            return;
++
++        if (foundHighPriority)
++            return;
++
++        if (IsHighPriority(attacker))
++        {
++            result = attacker;
++            foundHighPriority = true;
++            return;
++        }
++
++        if (!result || IsBetter(attacker, result))
++            result = attacker;
++    }
++
++protected:
++    virtual bool IsBetter(Unit* newUnit, Unit* oldUnit) = 0;
++
++    bool Closer(Unit* newUnit, Unit* oldUnit)
++    {
++        Player* bot = botAI->GetBot();
++        return bot->GetDistance(newUnit) < bot->GetDistance(oldUnit);
++    }
++};
++
++// Policy 1: lowest current health (fastest kill). Ties go to the nearer enemy.
++class LearnedLowestHealthTargetStrategy : public LearnedPolicyTargetStrategy
++{
++public:
++    LearnedLowestHealthTargetStrategy(PlayerbotAI* botAI) : LearnedPolicyTargetStrategy(botAI) {}
++
++protected:
++    bool IsBetter(Unit* newUnit, Unit* oldUnit) override
++    {
++        if (newUnit->GetHealth() != oldUnit->GetHealth())
++            return newUnit->GetHealth() < oldUnit->GetHealth();
++        return Closer(newUnit, oldUnit);
++    }
++};
++
++// Policy 2: the enemy closest to killing someone. Enemies hitting a player who
++// is not a tank come first, the one whose victim has the lowest health percent
++// winning. When no enemy is on a non-tank, it falls back to the threat gap
++// calculated by FindMaxThreatGapTargetStrategy above (largest gap wins).
++class LearnedThreatGapTargetStrategy : public LearnedPolicyTargetStrategy
++{
++public:
++    LearnedThreatGapTargetStrategy(PlayerbotAI* botAI) : LearnedPolicyTargetStrategy(botAI), gap(botAI) {}
++
++protected:
++    bool IsBetter(Unit* newUnit, Unit* oldUnit) override
++    {
++        float newVictimPct = VictimDangerPct(newUnit);
++        float oldVictimPct = VictimDangerPct(oldUnit);
++        if (newVictimPct != oldVictimPct)
++            return newVictimPct < oldVictimPct;
++
++        return gap.CalcThreatGap(newUnit, &newUnit->GetThreatMgr()) >
++               gap.CalcThreatGap(oldUnit, &oldUnit->GetThreatMgr());
++    }
++
++    // Health percent of the victim when it is a non-tank player, otherwise 1000 (not dangerous).
++    float VictimDangerPct(Unit* enemy)
++    {
++        Unit* victim = enemy->GetVictim();
++        if (!victim || !victim->IsAlive())
++            return 1000.0f;
++        Player* victimPlayer = victim->ToPlayer();
++        if (!victimPlayer || PlayerbotAI::IsTank(victimPlayer))
++            return 1000.0f;
++        return victim->GetHealthPct();
++    }
++
++private:
++    FindMaxThreatGapTargetStrategy gap;
++};
++
++// Policy 3: nearest enemy.
++class LearnedNearestTargetStrategy : public LearnedPolicyTargetStrategy
++{
++public:
++    LearnedNearestTargetStrategy(PlayerbotAI* botAI) : LearnedPolicyTargetStrategy(botAI) {}
++
++protected:
++    bool IsBetter(Unit* newUnit, Unit* oldUnit) override { return Closer(newUnit, oldUnit); }
++};
++// --------------------------------------------------------------- end bot-learning
++
+ Unit* DpsTargetValue::Calculate()
+ {
+     GuidSet const exclusions = GatherStrategyTargetExclusions(botAI, TargetValueExclusionType::DpsTarget);
+@@ -279,6 +389,38 @@ Unit* DpsTargetValue::Calculate()
+ 
+     float dps = AI_VALUE(float, "estimated group dps");
+ 
++    // bot-learning: with 2+ enemies an eligible DPS bot may use a learned policy.
++    // POLICY_DEFAULT (or the feature being off) falls through to the rules below.
++    if (BotTargetLearning::instance().IsEnabled())
++    {
++        Unit* learned = nullptr;
++        switch (BotTargetLearning::instance().ChoosePolicy(botAI, bot, exclusions))
++        {
++            case BotLearning::POLICY_LOWEST_HEALTH:
++            {
++                LearnedLowestHealthTargetStrategy strategy(botAI);
++                learned = TargetValue::FindTarget(&strategy, exclusions);
++                break;
++            }
++            case BotLearning::POLICY_THREAT_GAP:
++            {
++                LearnedThreatGapTargetStrategy strategy(botAI);
++                learned = TargetValue::FindTarget(&strategy, exclusions);
++                break;
++            }
++            case BotLearning::POLICY_NEAREST:
++            {
++                LearnedNearestTargetStrategy strategy(botAI);
++                learned = TargetValue::FindTarget(&strategy, exclusions);
++                break;
++            }
++            default:
++                break;
++        }
++        if (learned)
++            return learned;
++    }
++
+     if (botAI->GetNearGroupMemberCount() > 3)
+     {
+         if (PlayerbotAI::IsCaster(bot))
+diff --git a/src/Ai/Learning/BotTargetLearning.cpp b/src/Ai/Learning/BotTargetLearning.cpp
+new file mode 100644
+index 0000000..9ff3bdd
+--- /dev/null
++++ b/src/Ai/Learning/BotTargetLearning.cpp
+@@ -0,0 +1,389 @@
++/*
++ * bot-learning: self-learning DPS target choice for mod-playerbots.
++ * Released under GNU GPL v2 (or later), same as mod-playerbots.
++ */
++
++#include "BotTargetLearning.h"
++
++#include "Config.h"
++#include "GameTime.h"
++#include "Group.h"
++#include "Log.h"
++#include "Player.h"
++#include "PlayerScript.h"
++#include "PlayerbotAI.h"
++#include "Playerbots.h"
++#include "PlayerbotsDatabase.h"
++#include "ScriptMgr.h"
++#include "WorldScript.h"
++
++#include <algorithm>
++#include <sstream>
++
++using namespace BotLearning;
++
++namespace
++{
++char const* const TABLE_NAME = "playerbots_learning_target";
++
++uint64 NowMs() { return static_cast<uint64>(GameTime::GetGameTimeMS().count()); }
++
++bool GroupHasOtherLivingTank(Player* bot)
++{
++    Group* group = bot->GetGroup();
++    if (!group)
++        return false;
++    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
++    {
++        Player* member = ref->GetSource();
++        if (!member || member == bot || !member->IsAlive() || !member->IsInMap(bot))
++            continue;
++        if (PlayerbotAI::IsTank(member))
++            return true;
++    }
++    return false;
++}
++}  // namespace
++
++BotTargetLearning& BotTargetLearning::instance()
++{
++    static BotTargetLearning inst;
++    return inst;
++}
++
++BotTargetLearning::BotTargetLearning() : rng_(std::random_device{}()) {}
++
++void BotTargetLearning::LoadConfig()
++{
++    std::lock_guard<std::mutex> lock(mutex_);
++    bool enabled = sConfigMgr->GetOption<bool>("Playerbots.Learning.Enable", false, false);
++    bool frozen = sConfigMgr->GetOption<bool>("Playerbots.Learning.Freeze", false, false);
++    epsilon_ = std::clamp(sConfigMgr->GetOption<float>("Playerbots.Learning.Epsilon", 0.10f, false), 0.0f, 1.0f);
++    minSamples_ = std::max<uint32>(1, sConfigMgr->GetOption<uint32>("Playerbots.Learning.MinSamples", 5, false));
++    weights_.timeWeight = sConfigMgr->GetOption<float>("Playerbots.Learning.TimeWeight", 1.0f, false);
++    weights_.deathWeight = sConfigMgr->GetOption<float>("Playerbots.Learning.DeathWeight", 30.0f, false);
++    weights_.threatPullWeight = sConfigMgr->GetOption<float>("Playerbots.Learning.ThreatPullWeight", 5.0f, false);
++    saveIntervalMs_ =
++        std::max<uint32>(30, sConfigMgr->GetOption<uint32>("Playerbots.Learning.SaveIntervalSeconds", 300, false)) *
++        1000;
++    groupOnly_ = sConfigMgr->GetOption<bool>("Playerbots.Learning.GroupOnly", true, false);
++    minFightMs_ = sConfigMgr->GetOption<uint32>("Playerbots.Learning.MinFightSeconds", 3, false) * 1000;
++    maxFightMs_ = sConfigMgr->GetOption<uint32>("Playerbots.Learning.MaxFightSeconds", 300, false) * 1000;
++    combatGraceMs_ = sConfigMgr->GetOption<uint32>("Playerbots.Learning.CombatGraceMs", 2000, false);
++    logDecisions_ = sConfigMgr->GetOption<bool>("Playerbots.Learning.LogDecisions", false, false);
++
++    if (!enabled)
++        fights_.clear();  // drop half-recorded fights; nothing is learned while off
++
++    enabled_.store(enabled, std::memory_order_relaxed);
++    frozen_.store(frozen, std::memory_order_relaxed);
++
++    LOG_INFO("server.loading", "bot-learning: target learning {}{} (epsilon {:.2f}, min samples {})",
++             enabled ? "ON" : "OFF", enabled && frozen ? ", FROZEN" : "", epsilon_, minSamples_);
++}
++
++bool BotTargetLearning::IsEligible(PlayerbotAI* botAI, Player* bot) const
++{
++    if (!botAI || !bot || IsRealPlayer(bot))
++        return false;
++    if (PlayerbotAI::IsTank(bot) || PlayerbotAI::IsHeal(bot))
++        return false;
++    if (bot->InBattleground() || bot->InArena())
++        return false;
++    if (groupOnly_ && !bot->GetGroup())
++        return false;
++    return true;
++}
++
++uint64 BotTargetLearning::DeathKeyFor(Player* player)
++{
++    if (Group* group = player->GetGroup())
++        return (uint64(1) << 63) | group->GetGUID().GetCounter();
++    return player->GetGUID().GetRawValue();
++}
++
++BotTargetLearning::Fight& BotTargetLearning::StartFightLocked(Player* bot, uint64 now)
++{
++    Fight& fight = fights_[bot->GetGUID().GetRawValue()];
++    fight = Fight();
++    fight.startMs = now;
++    fight.deathKey = DeathKeyFor(bot);
++    fight.deathBase = deaths_[fight.deathKey];
++    fight.ranged = PlayerbotAI::IsRanged(bot);
++    return fight;
++}
++
++TargetPolicy BotTargetLearning::ChoosePolicy(PlayerbotAI* botAI, Player* bot, GuidSet const& exclusions)
++{
++    if (!IsEnabled() || !IsEligible(botAI, bot))
++        return POLICY_DEFAULT;
++
++    AiObjectContext* context = botAI->GetAiObjectContext();
++    GuidVector const attackers = context->GetValue<GuidVector>("attackers")->Get();
++
++    uint32 enemies = 0;
++    std::vector<uint64> onBot;
++    for (ObjectGuid const guid : attackers)
++    {
++        if (exclusions.find(guid) != exclusions.end())
++            continue;
++        Unit* unit = botAI->GetUnit(guid);
++        if (!unit || !unit->IsAlive())
++            continue;
++        ++enemies;
++        if (unit->GetVictim() == bot)
++            onBot.push_back(guid.GetRawValue());
++    }
++
++    bool tankAlive = !onBot.empty() && GroupHasOtherLivingTank(bot);
++    Unit* currentTarget = context->GetValue<Unit*>("current target")->Get();
++    bool targetAlive = currentTarget && currentTarget->IsAlive();
++
++    uint64 now = NowMs();
++    std::lock_guard<std::mutex> lock(mutex_);
++
++    auto itr = fights_.find(bot->GetGUID().GetRawValue());
++    Fight& fight = (itr == fights_.end()) ? StartFightLocked(bot, now) : itr->second;
++    if (fight.endMs)
++        fight.endMs = 0;  // back in combat within the grace window: same fight
++
++    fight.maxEnemies = std::max(fight.maxEnemies, enemies);
++    if (tankAlive)
++        fight.pulled.insert(onBot.begin(), onBot.end());
++
++    Situation situation;
++    if (!Situation::Make(enemies, fight.ranged, targetAlive, situation))
++        return POLICY_DEFAULT;
++
++    uint8 id = situation.Id();
++    if (fight.choice[id] < 0)
++    {
++        bool explore = !frozen_.load(std::memory_order_relaxed);
++        uint8 policy = table_.Choose(id, epsilon_, minSamples_, explore, rng_);
++        fight.choice[id] = static_cast<int8>(policy);
++        if (logDecisions_)
++            LOG_INFO("playerbots", "bot-learning: {} situation {} (enemies bucket {}, {}, target {}) -> {}",
++                     bot->GetName(), id, situation.enemyBucket, situation.ranged ? "ranged" : "melee",
++                     situation.targetAlive ? "alive" : "dead", PolicyName(policy));
++    }
++    return static_cast<TargetPolicy>(fight.choice[id]);
++}
++
++void BotTargetLearning::OnEnterCombat(Player* player)
++{
++    if (!IsEnabled())
++        return;
++    PlayerbotAI* botAI = GET_PLAYERBOT_AI(player);
++    if (!IsEligible(botAI, player))
++        return;
++
++    uint64 now = NowMs();
++    std::lock_guard<std::mutex> lock(mutex_);
++    auto itr = fights_.find(player->GetGUID().GetRawValue());
++    if (itr != fights_.end())
++    {
++        if (itr->second.endMs && now - itr->second.endMs <= combatGraceMs_)
++        {
++            itr->second.endMs = 0;  // chain pull: keep it as one fight
++            return;
++        }
++        if (!itr->second.endMs)
++            return;  // already running
++        FinishFightLocked(itr->first, itr->second);
++        fights_.erase(itr);
++    }
++    StartFightLocked(player, now);
++}
++
++void BotTargetLearning::OnLeaveCombat(Player* player)
++{
++    if (!IsEnabled())
++        return;
++    std::lock_guard<std::mutex> lock(mutex_);
++    auto itr = fights_.find(player->GetGUID().GetRawValue());
++    if (itr != fights_.end() && !itr->second.endMs)
++        itr->second.endMs = NowMs();
++}
++
++void BotTargetLearning::OnPlayerDied(Player* player)
++{
++    if (!IsEnabled())
++        return;
++    std::lock_guard<std::mutex> lock(mutex_);
++    ++deaths_[DeathKeyFor(player)];
++}
++
++void BotTargetLearning::FinishFightLocked(uint64 botGuid, Fight const& fight)
++{
++    bool anyChoice = std::any_of(fight.choice.begin(), fight.choice.end(), [](int8 c) { return c >= 0; });
++    if (!anyChoice || !fight.endMs || fight.endMs < fight.startMs)
++        return;
++
++    uint64 durationMs = fight.endMs - fight.startMs;
++    if (durationMs < minFightMs_ || durationMs > maxFightMs_)
++        return;
++
++    uint32 deaths = 0;
++    auto d = deaths_.find(fight.deathKey);
++    if (d != deaths_.end() && d->second >= fight.deathBase)
++        deaths = d->second - fight.deathBase;
++
++    double score = FightScore(durationMs / 1000.0, fight.maxEnemies, deaths, uint32(fight.pulled.size()), weights_);
++
++    bool learn = !frozen_.load(std::memory_order_relaxed);
++    if (learn)
++        for (uint8 s = 0; s < SITUATION_COUNT; ++s)
++            if (fight.choice[s] >= 0)
++                table_.Update(s, uint8(fight.choice[s]), score);
++
++    if (logDecisions_)
++        LOG_INFO("playerbots", "bot-learning: fight end bot {} {:.1f}s enemies {} deaths {} pulls {} score {:.2f}{}",
++                 botGuid, durationMs / 1000.0, fight.maxEnemies, deaths, fight.pulled.size(), score,
++                 learn ? "" : " (frozen, not learned)");
++}
++
++void BotTargetLearning::EnsureLoaded()
++{
++    if (loaded_)
++        return;
++    loaded_ = true;
++
++    PlayerbotsDatabase.DirectExecute(
++        "CREATE TABLE IF NOT EXISTS `playerbots_learning_target` ("
++        "`situation` TINYINT UNSIGNED NOT NULL, "
++        "`enemy_bucket` TINYINT UNSIGNED NOT NULL, "
++        "`ranged` TINYINT UNSIGNED NOT NULL, "
++        "`target_alive` TINYINT UNSIGNED NOT NULL, "
++        "`policy` TINYINT UNSIGNED NOT NULL, "
++        "`uses` INT UNSIGNED NOT NULL DEFAULT 0, "
++        "`avg_score` DOUBLE NOT NULL DEFAULT 0, "
++        "`updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, "
++        "PRIMARY KEY (`situation`, `policy`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
++
++    uint32 rows = 0;
++    if (QueryResult result = PlayerbotsDatabase.Query("SELECT situation, policy, uses, avg_score FROM playerbots_learning_target"))
++    {
++        std::lock_guard<std::mutex> lock(mutex_);
++        do
++        {
++            Field* f = result->Fetch();
++            table_.Set(f[0].Get<uint8>(), f[1].Get<uint8>(), f[2].Get<uint32>(), f[3].Get<double>());
++            ++rows;
++        } while (result->NextRow());
++        table_.ClearDirty();
++    }
++    LOG_INFO("playerbots", "bot-learning: loaded {} learned rows from {}", rows, TABLE_NAME);
++}
++
++void BotTargetLearning::Save(bool sync)
++{
++    std::vector<Row> rows;
++    {
++        std::lock_guard<std::mutex> lock(mutex_);
++        if (!loaded_ || !table_.IsDirty())
++            return;
++        rows = table_.Snapshot();
++        table_.ClearDirty();
++    }
++    if (rows.empty())
++        return;
++
++    std::ostringstream sql;
++    sql.imbue(std::locale::classic());
++    sql.precision(17);
++    sql << "REPLACE INTO playerbots_learning_target "
++           "(situation, enemy_bucket, ranged, target_alive, policy, uses, avg_score) VALUES ";
++    for (size_t i = 0; i < rows.size(); ++i)
++    {
++        Situation s = Situation::FromId(rows[i].situation);
++        sql << (i ? "," : "") << "(" << uint32(rows[i].situation) << "," << uint32(s.enemyBucket) << ","
++            << uint32(s.ranged) << "," << uint32(s.targetAlive) << "," << uint32(rows[i].policy) << ","
++            << rows[i].cell.uses << "," << rows[i].cell.avgScore << ")";
++    }
++
++    if (sync)
++        PlayerbotsDatabase.DirectExecute(sql.str());
++    else
++        PlayerbotsDatabase.Execute(sql.str());
++    LOG_DEBUG("playerbots", "bot-learning: saved {} rows", rows.size());
++}
++
++void BotTargetLearning::Update(uint32 diff)
++{
++    if (!IsEnabled())
++        return;
++
++    EnsureLoaded();
++
++    sweepTimer_ += diff;
++    if (sweepTimer_ >= 1000)
++    {
++        sweepTimer_ = 0;
++        uint64 now = NowMs();
++        std::lock_guard<std::mutex> lock(mutex_);
++        for (auto itr = fights_.begin(); itr != fights_.end();)
++        {
++            Fight const& fight = itr->second;
++            if (fight.endMs && now - fight.endMs >= combatGraceMs_)
++            {
++                FinishFightLocked(itr->first, fight);
++                itr = fights_.erase(itr);
++            }
++            else if (!fight.endMs && now - fight.startMs > uint64(maxFightMs_) * 2)
++                itr = fights_.erase(itr);  // bot logged out or never left combat: drop, learn nothing
++            else
++                ++itr;
++        }
++    }
++
++    saveTimer_ += diff;
++    if (saveTimer_ >= saveIntervalMs_)
++    {
++        saveTimer_ = 0;
++        Save(false);
++    }
++}
++
++void BotTargetLearning::Shutdown() { Save(true); }
++
++// ---------------------------------------------------------------------------
++// Scripts
++// ---------------------------------------------------------------------------
++
++class BotLearningWorldScript : public WorldScript
++{
++public:
++    BotLearningWorldScript()
++        : WorldScript("BotLearningWorldScript",
++                      {WORLDHOOK_ON_AFTER_CONFIG_LOAD, WORLDHOOK_ON_STARTUP, WORLDHOOK_ON_UPDATE, WORLDHOOK_ON_SHUTDOWN})
++    {
++    }
++
++    void OnAfterConfigLoad(bool /*reload*/) override { BotTargetLearning::instance().LoadConfig(); }
++    void OnStartup() override { BotTargetLearning::instance().LoadConfig(); }
++    void OnUpdate(uint32 diff) override { BotTargetLearning::instance().Update(diff); }
++    void OnShutdown() override { BotTargetLearning::instance().Shutdown(); }
++};
++
++class BotLearningPlayerScript : public PlayerScript
++{
++public:
++    BotLearningPlayerScript()
++        : PlayerScript("BotLearningPlayerScript", {PLAYERHOOK_ON_PLAYER_JUST_DIED, PLAYERHOOK_ON_PLAYER_ENTER_COMBAT,
++                                                   PLAYERHOOK_ON_PLAYER_LEAVE_COMBAT})
++    {
++    }
++
++    void OnPlayerJustDied(Player* player) override { BotTargetLearning::instance().OnPlayerDied(player); }
++    void OnPlayerEnterCombat(Player* player, Unit* /*enemy*/) override
++    {
++        BotTargetLearning::instance().OnEnterCombat(player);
++    }
++    void OnPlayerLeaveCombat(Player* player) override { BotTargetLearning::instance().OnLeaveCombat(player); }
++};
++
++void AddBotLearningScripts()
++{
++    new BotLearningWorldScript();
++    new BotLearningPlayerScript();
++}
+diff --git a/src/Ai/Learning/BotTargetLearning.h b/src/Ai/Learning/BotTargetLearning.h
+new file mode 100644
+index 0000000..483a475
+--- /dev/null
++++ b/src/Ai/Learning/BotTargetLearning.h
+@@ -0,0 +1,94 @@
++/*
++ * bot-learning: self-learning DPS target choice for mod-playerbots.
++ * Released under GNU GPL v2 (or later), same as mod-playerbots.
++ */
++
++#ifndef PLAYERBOTS_BOTTARGETLEARNING_H
++#define PLAYERBOTS_BOTTARGETLEARNING_H
++
++#include "ObjectGuid.h"
++#include "TargetLearningTable.h"
++
++#include <atomic>
++#include <mutex>
++#include <random>
++#include <set>
++#include <unordered_map>
++
++class Player;
++class PlayerbotAI;
++class Unit;
++
++class BotTargetLearning
++{
++public:
++    static BotTargetLearning& instance();
++
++    // Reads Playerbots.Learning.* from the loaded config (startup and .reload config).
++    void LoadConfig();
++
++    // Playerbots.Learning.Enable. When false the normal rules run and the table is not read.
++    bool IsEnabled() const { return enabled_.load(std::memory_order_relaxed); }
++
++    // Called from DpsTargetValue::Calculate after the raid-icon (RTI) check.
++    // Records threat pulls for the running fight and, when there are at least
++    // two valid enemies and the bot is an eligible DPS bot, returns the policy
++    // to use for this situation in this fight. Returns POLICY_DEFAULT otherwise.
++    BotLearning::TargetPolicy ChoosePolicy(PlayerbotAI* botAI, Player* bot, GuidSet const& exclusions);
++
++    // Script hooks
++    void OnEnterCombat(Player* player);
++    void OnLeaveCombat(Player* player);
++    void OnPlayerDied(Player* player);
++    void Update(uint32 diff);
++    void Shutdown();
++
++private:
++    BotTargetLearning();
++
++    struct Fight
++    {
++        uint64 startMs = 0;
++        uint64 endMs = 0;              // 0 while the fight is running
++        uint64 deathKey = 0;           // group (or solo player) key at fight start
++        uint32 deathBase = 0;          // death counter for deathKey at fight start
++        uint32 maxEnemies = 0;
++        bool ranged = false;
++        std::array<int8, BotLearning::SITUATION_COUNT> choice;  // -1 = not chosen yet this fight
++        std::set<uint64> pulled;       // enemies that turned on the bot while a tank was alive
++
++        Fight() { choice.fill(-1); }
++    };
++
++    bool IsEligible(PlayerbotAI* botAI, Player* bot) const;
++    static uint64 DeathKeyFor(Player* player);
++    Fight& StartFightLocked(Player* bot, uint64 now);
++    void FinishFightLocked(uint64 botGuid, Fight const& fight);
++    void EnsureLoaded();
++    void Save(bool sync);
++
++    // config
++    std::atomic<bool> enabled_{false};
++    std::atomic<bool> frozen_{false};
++    double epsilon_ = 0.10;
++    uint32 minSamples_ = 5;
++    BotLearning::ScoreWeights weights_;
++    uint32 saveIntervalMs_ = 300 * 1000;
++    bool groupOnly_ = true;
++    uint32 minFightMs_ = 3 * 1000;
++    uint32 maxFightMs_ = 300 * 1000;
++    uint32 combatGraceMs_ = 2000;
++    bool logDecisions_ = false;
++
++    // state, guarded by mutex_
++    mutable std::mutex mutex_;
++    BotLearning::TargetLearningTable table_;
++    std::unordered_map<uint64, Fight> fights_;     // key: bot raw guid
++    std::unordered_map<uint64, uint32> deaths_;    // key: DeathKeyFor()
++    std::mt19937 rng_;
++    bool loaded_ = false;
++    uint32 saveTimer_ = 0;
++    uint32 sweepTimer_ = 0;
++};
++
++#endif
+diff --git a/src/Ai/Learning/TargetLearningTable.h b/src/Ai/Learning/TargetLearningTable.h
+new file mode 100644
+index 0000000..51bd72d
+--- /dev/null
++++ b/src/Ai/Learning/TargetLearningTable.h
+@@ -0,0 +1,217 @@
++/*
++ * bot-learning: self-learning DPS target choice for mod-playerbots.
++ * Released under GNU GPL v2 (or later), same as mod-playerbots.
++ *
++ * This header is deliberately free of AzerothCore / playerbots includes so the
++ * learning table, the bucket logic and the epsilon-greedy choice can be unit
++ * tested offline (see bot-learning/tests/test_learning_table.cpp).
++ */
++
++#ifndef PLAYERBOTS_TARGETLEARNINGTABLE_H
++#define PLAYERBOTS_TARGETLEARNINGTABLE_H
++
++#include <array>
++#include <cstdint>
++#include <random>
++#include <vector>
++
++namespace BotLearning
++{
++
++// The target policies the learner chooses between. Values are stored in the
++// database, so do not renumber them.
++enum TargetPolicy : uint8_t
++{
++    POLICY_DEFAULT = 0,        // the existing hand-written playerbots rule, unchanged
++    POLICY_LOWEST_HEALTH = 1,  // enemy with the lowest current health
++    POLICY_THREAT_GAP = 2,     // enemy closest to killing someone (see DpsTargetValue.cpp)
++    POLICY_NEAREST = 3,        // nearest enemy
++    POLICY_COUNT = 4
++};
++
++inline char const* PolicyName(uint8_t policy)
++{
++    switch (policy)
++    {
++        case POLICY_DEFAULT:
++            return "default";
++        case POLICY_LOWEST_HEALTH:
++            return "lowest-health";
++        case POLICY_THREAT_GAP:
++            return "threat-gap";
++        case POLICY_NEAREST:
++            return "nearest";
++        default:
++            return "unknown";
++    }
++}
++
++// Coarse situation buckets: enemies (2, 3-4, 5+) x role (melee, ranged/caster)
++// x current target alive (no, yes) = 12 situations.
++constexpr uint8_t ENEMY_BUCKETS = 3;
++constexpr uint8_t SITUATION_COUNT = ENEMY_BUCKETS * 2 * 2;
++
++// Returns -1 when the learner must not act (fewer than 2 enemies).
++inline int EnemyBucketFor(uint32_t enemies)
++{
++    if (enemies < 2)
++        return -1;
++    if (enemies == 2)
++        return 0;
++    if (enemies <= 4)
++        return 1;
++    return 2;
++}
++
++struct Situation
++{
++    uint8_t enemyBucket = 0;  // 0 = 2 enemies, 1 = 3-4, 2 = 5+
++    uint8_t ranged = 0;       // 0 = melee, 1 = ranged/caster
++    uint8_t targetAlive = 0;  // 0 = current target dead/none, 1 = alive
++
++    uint8_t Id() const { return static_cast<uint8_t>(enemyBucket * 4 + ranged * 2 + targetAlive); }
++
++    static Situation FromId(uint8_t id)
++    {
++        Situation s;
++        s.enemyBucket = static_cast<uint8_t>(id / 4);
++        s.ranged = static_cast<uint8_t>((id / 2) % 2);
++        s.targetAlive = static_cast<uint8_t>(id % 2);
++        return s;
++    }
++
++    // Returns false when there are fewer than 2 enemies.
++    static bool Make(uint32_t enemies, bool ranged, bool targetAlive, Situation& out)
++    {
++        int bucket = EnemyBucketFor(enemies);
++        if (bucket < 0)
++            return false;
++        out.enemyBucket = static_cast<uint8_t>(bucket);
++        out.ranged = ranged ? 1 : 0;
++        out.targetAlive = targetAlive ? 1 : 0;
++        return true;
++    }
++};
++
++struct Cell
++{
++    uint32_t uses = 0;
++    double avgScore = 0.0;
++};
++
++struct Row
++{
++    uint8_t situation;
++    uint8_t policy;
++    Cell cell;
++};
++
++struct ScoreWeights
++{
++    double timeWeight = 1.0;        // per second of fight, divided by enemies in the fight
++    double deathWeight = 30.0;      // per group death during the fight
++    double threatPullWeight = 5.0;  // per enemy the bot pulled off the tank
++};
++
++// Higher is better. 0 is the best possible fight; everything else is negative.
++inline double FightScore(double durationSeconds, uint32_t maxEnemies, uint32_t deaths, uint32_t threatPulls,
++                         ScoreWeights const& w)
++{
++    double perEnemy = durationSeconds / static_cast<double>(maxEnemies ? maxEnemies : 1);
++    return -(w.timeWeight * perEnemy) - (w.deathWeight * deaths) - (w.threatPullWeight * threatPulls);
++}
++
++class TargetLearningTable
++{
++public:
++    Cell const& Get(uint8_t situation, uint8_t policy) const { return cells_[Index(situation, policy)]; }
++
++    void Set(uint8_t situation, uint8_t policy, uint32_t uses, double avgScore)
++    {
++        if (situation >= SITUATION_COUNT || policy >= POLICY_COUNT)
++            return;
++        Cell& c = cells_[Index(situation, policy)];
++        c.uses = uses;
++        c.avgScore = avgScore;
++    }
++
++    // Incremental running average; the table never grows.
++    void Update(uint8_t situation, uint8_t policy, double score)
++    {
++        if (situation >= SITUATION_COUNT || policy >= POLICY_COUNT)
++            return;
++        Cell& c = cells_[Index(situation, policy)];
++        ++c.uses;
++        c.avgScore += (score - c.avgScore) / static_cast<double>(c.uses);
++        dirty_ = true;
++    }
++
++    // Best-scoring policy among those with at least minSamples uses. When no
++    // policy has enough samples yet, the default rule is returned. Ties keep
++    // the lower policy number, so the default rule wins ties.
++    uint8_t BestPolicy(uint8_t situation, uint32_t minSamples) const
++    {
++        uint8_t best = POLICY_DEFAULT;
++        bool found = false;
++        double bestScore = 0.0;
++        for (uint8_t p = 0; p < POLICY_COUNT; ++p)
++        {
++            Cell const& c = cells_[Index(situation, p)];
++            if (c.uses < minSamples || c.uses == 0)
++                continue;
++            if (!found || c.avgScore > bestScore)
++            {
++                best = p;
++                bestScore = c.avgScore;
++                found = true;
++            }
++        }
++        return best;
++    }
++
++    // Epsilon-greedy. When explore is false (frozen) this is pure greedy.
++    template <class Rng>
++    uint8_t Choose(uint8_t situation, double epsilon, uint32_t minSamples, bool explore, Rng& rng) const
++    {
++        uint8_t greedy = BestPolicy(situation, minSamples);
++        if (!explore || epsilon <= 0.0)
++            return greedy;
++
++        std::uniform_real_distribution<double> roll(0.0, 1.0);
++        if (roll(rng) >= epsilon)
++            return greedy;
++
++        // Try one of the other policies, uniformly.
++        std::uniform_int_distribution<int> pick(0, POLICY_COUNT - 2);
++        uint8_t other = static_cast<uint8_t>(pick(rng));
++        if (other >= greedy)
++            ++other;
++        return other;
++    }
++
++    std::vector<Row> Snapshot() const
++    {
++        std::vector<Row> rows;
++        for (uint8_t s = 0; s < SITUATION_COUNT; ++s)
++            for (uint8_t p = 0; p < POLICY_COUNT; ++p)
++            {
++                Cell const& c = cells_[Index(s, p)];
++                if (c.uses)
++                    rows.push_back({s, p, c});
++            }
++        return rows;
++    }
++
++    bool IsDirty() const { return dirty_; }
++    void ClearDirty() { dirty_ = false; }
++
++private:
++    static size_t Index(uint8_t situation, uint8_t policy) { return size_t(situation) * POLICY_COUNT + policy; }
++
++    std::array<Cell, SITUATION_COUNT * POLICY_COUNT> cells_{};
++    bool dirty_ = false;
++};
++
++}  // namespace BotLearning
++
++#endif
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index 8a65623..1a306c6 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -620,6 +620,7 @@ void AddSC_RubySanctumBotScripts();
+ void AddSC_SerpentshrineCavernBotScripts();
+ void AddSC_TempestKeepBotScripts();
+ void AddSC_randombot_level_mgr();
++void AddBotLearningScripts();  // bot-learning
+ 
+ void AddPlayerbotsScripts()
+ {
+@@ -646,4 +647,5 @@ void AddPlayerbotsScripts()
+     AddSC_SerpentshrineCavernBotScripts();
+     AddSC_TempestKeepBotScripts();
+     AddSC_randombot_level_mgr();
++    AddBotLearningScripts();  // bot-learning
+ }
