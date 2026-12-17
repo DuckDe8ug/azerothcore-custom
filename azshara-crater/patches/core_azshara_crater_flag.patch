@@ -1,0 +1,26 @@
+--- a/src/server/game/Spells/SpellEffects.cpp
++++ b/src/server/game/Spells/SpellEffects.cpp
+@@ -2193,7 +2193,8 @@
+             // in battleground check
+             if (Battleground* bg = player->GetBattleground())
+             {
+-                if (bg->GetBgTypeID(true) == BATTLEGROUND_EY)
++                // mod-azshara-crater: type 20 (Azshara Crater) uses the same Netherstorm flag stand
++                if (bg->GetBgTypeID(true) == BATTLEGROUND_EY || bg->GetBgTypeID(true) == BattlegroundTypeId(20))
+                     bg->EventPlayerClickedOnFlag(player, gameObjTarget);
+                 return;
+             }
+--- a/src/server/game/Spells/SpellInfo.cpp
++++ b/src/server/game/Spells/SpellInfo.cpp
+@@ -1529,6 +1529,11 @@
+ 
+ SpellCastResult SpellInfo::CheckLocation(uint32 map_id, uint32 zone_id, uint32 area_id, Player* player /*= nullptr*/, bool strict /*= true*/) const
+ {
++    // mod-azshara-crater: the Netherstorm Flag aura (34976) and its drop summon (34991) are also used by the
++    // Azshara Crater battleground on map 37. Allow them there, inside a battleground, before the area checks.
++    if ((Id == 34976 || Id == 34991) && map_id == 37)
++        return player && player->InBattleground() ? SPELL_CAST_OK : SPELL_FAILED_REQUIRES_AREA;
++
+     // normal case
+     if (AreaGroupId > 0)
+     {

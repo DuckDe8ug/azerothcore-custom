@@ -1,0 +1,26 @@
+#
+# mod-azshara-crater configuration
+# Copy to <server>/etc/modules/mod_azshara_crater.conf (the build installs a .conf.dist there) and edit.
+#
+
+[worldserver]
+
+########################################
+#  Azshara Crater battleground (type 20, map 37, Eye of the Storm rules)
+########################################
+#    AzsharaCrater.Enable            - 1 = matches can form. 0 = the queue never pops (players can still queue).
+#                                      To hide it completely use the core's disables table instead:
+#                                      INSERT INTO disables (sourceType, entry, comment) VALUES (3, 20, 'Azshara Crater');
+#    AzsharaCrater.MaxScore          - resources to win. EY: 1600.
+#    AzsharaCrater.WarningScore      - one chat warning per team when it reaches this. EY: 1400. 0 = off.
+#    AzsharaCrater.CaptureRadius     - yards around base_<name> that count for capturing (EY: 50).
+#    AzsharaCrater.FlagCaptureRadius - yards (2D, plus 10 yd height) around base_<name> where a flag carrier turns the
+#                                      flag in. EY used client area triggers of about this size.
+#    AzsharaCrater.SpawnBuffs        - 1 = spawn speed/regen/berserk power-ups at the recorded buff_<name> spots.
+
+AzsharaCrater.Enable = 1
+AzsharaCrater.MaxScore = 1600
+AzsharaCrater.WarningScore = 1400
+AzsharaCrater.CaptureRadius = 50
+AzsharaCrater.FlagCaptureRadius = 6
+AzsharaCrater.SpawnBuffs = 1
