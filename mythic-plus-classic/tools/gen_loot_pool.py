@@ -7,7 +7,8 @@ Reads AzerothCore's base world dumps (the .sql files in <azerothcore>/data/sql/b
 What it does
   * DUNGEONS below defines the Mythic+ dungeons: map, end boss (killing it completes the key), timer and boss list.
   * For every boss it walks creature_loot_template -> reference_loot_template and collects the rare/epic
-    weapons and armor (drop chance >= MIN_CHANCE %, required level >= MIN_REQ_LEVEL). That list becomes
+    weapons and armor (drop chance >= MIN_CHANCE %, required level >= the row's minreq, default MIN_REQ_LEVEL;
+    the level 13-50 Classic leveling dungeons use 0 so their own low-level blues are pooled). That list becomes
     world.mythic_plus_loot_pool - the items the end-of-run chest can give, as tiered copies.
   * extra_stat columns: many Classic items keep spell power / attack power / hit / crit in an "Equip:" spell, which
     cannot be scaled. The generator looks those spells up in data/equip_spell_stats.csv (3.3.5 tooltips) and stores
@@ -20,6 +21,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BT = chr(96)
 MIN_CHANCE = 2.0
 MIN_REQ_LEVEL = 45
+TIERS = 9          # mythic_plus_loot_tiers rows 1..9 (one digit of the tier entry 1000000 + base * 10 + tier)
 
 # ---------------------------------------------------------------------------------------------------------------
 # DUNGEONS: one row per Mythic+ "dungeon" (a keystone target) or raid (kind 1, started with the raid level).
@@ -28,22 +30,51 @@ MIN_REQ_LEVEL = 45
 #   kind (0 dungeon, 1 raid), difficulty mask (bit 1<<map difficulty: 1 normal/10N, 2 heroic/25N, 4 10H, 8 25H; 0 any),
 #   loot difficulty (0 = creature_template.lootid of the boss, 1/2/3 = lootid of difficulty_entry_1/2/3),
 #   bracket (60/70/80), req_ip_state (mod-individual-progression state), min_level, scale_level (0 = keep),
-#   chests (gameobject entries whose loot is added, filtered to the item levels of the row's boss loot)
-# ID blocks: 1-19 Classic dungeons, 21-36 Outland normal, 41-56 Outland heroic, 61-76 Northrend normal,
-#            81-96 Northrend heroic, 101-109 Classic raids, 111-119 Outland raids, 121-139 Northrend raids.
+#   chests (gameobject entries whose loot is added, filtered to the item levels of the row's boss loot),
+#   minreq (lowest RequiredLevel of a pooled item, default MIN_REQ_LEVEL)
+# ID blocks: 1-19 Classic level 60 dungeons, 21-36 Outland normal, 41-56 Outland heroic, 61-76 Northrend normal,
+#            81-96 Northrend heroic, 101-109 Classic raids, 111-119 Outland raids, 121-139 Northrend raids,
+#            141-169 Classic leveling dungeons (twink brackets 19 / 29 / 39 / 49).
+# min_level of a row = the core's own dungeon_access_template.min_level for that map (below it you cannot enter anyway).
 # ---------------------------------------------------------------------------------------------------------------
-V = dict(kind=0, mask=0, ldiff=0, bracket=60, ip=0, minlvl=0, scale=0, chests=())
+V = dict(kind=0, mask=0, ldiff=0, bracket=60, ip=0, minlvl=0, scale=0, chests=(), minreq=MIN_REQ_LEVEL)
 DUNGEONS = [
-    dict(V, id=1, name="Blackrock Depths", map=230, end=9019, timer=2700, bosses=[9025, 9018, 9016, 9017, 9056, 9041, 8983, 9537, 9502, 9499, 9156, 9033, 9938, 8929, 9019]),
-    dict(V, id=2, name="Lower Blackrock Spire", map=229, end=9568, timer=2100, bosses=[9196, 9236, 9237, 10596, 9736, 10220, 10268, 9568]),
-    dict(V, id=3, name="Upper Blackrock Spire", map=229, end=10363, timer=2400, bosses=[9816, 10264, 10509, 10899, 10429, 10430, 10363]),
-    dict(V, id=4, name="Stratholme: Main Gate", map=329, end=10813, timer=2100, bosses=[10393, 10558, 10516, 10808, 10997, 10811, 10813]),
-    dict(V, id=5, name="Stratholme: Service Gate", map=329, end=10440, timer=2100, bosses=[10435, 10436, 10437, 10438, 10439, 10440]),
-    dict(V, id=6, name="Scholomance", map=289, end=1853, timer=2400, bosses=[10506, 10503, 11622, 10433, 10432, 10508, 10901, 10507, 10505, 10504, 1853]),
-    dict(V, id=7, name="Dire Maul: East", map=429, end=11492, timer=1500, bosses=[14327, 13280, 11490, 11492]),
-    dict(V, id=8, name="Dire Maul: West", map=429, end=11486, timer=1800, bosses=[11489, 11488, 11487, 11496, 11486]),
-    dict(V, id=9, name="Dire Maul: North", map=429, end=11501, timer=1500, bosses=[14326, 14322, 14323, 14325, 14324, 11501]),
+    dict(V, id=1, name="Blackrock Depths", minlvl=40, map=230, end=9019, timer=2700, bosses=[9025, 9018, 9016, 9017, 9056, 9041, 8983, 9537, 9502, 9499, 9156, 9033, 9938, 8929, 9019]),
+    dict(V, id=2, name="Lower Blackrock Spire", minlvl=45, map=229, end=9568, timer=2100, bosses=[9196, 9236, 9237, 10596, 9736, 10220, 10268, 9568]),
+    dict(V, id=3, name="Upper Blackrock Spire", minlvl=45, map=229, end=10363, timer=2400, bosses=[9816, 10264, 10509, 10899, 10429, 10430, 10363]),
+    dict(V, id=4, name="Stratholme: Main Gate", minlvl=45, map=329, end=10813, timer=2100, bosses=[10393, 10558, 10516, 10808, 10997, 10811, 10813]),
+    dict(V, id=5, name="Stratholme: Service Gate", minlvl=45, map=329, end=10440, timer=2100, bosses=[10435, 10436, 10437, 10438, 10439, 10440]),
+    dict(V, id=6, name="Scholomance", minlvl=45, map=289, end=1853, timer=2400, bosses=[10506, 10503, 11622, 10433, 10432, 10508, 10901, 10507, 10505, 10504, 1853]),
+    dict(V, id=7, name="Dire Maul: East", minlvl=45, map=429, end=11492, timer=1500, bosses=[14327, 13280, 11490, 11492]),
+    dict(V, id=8, name="Dire Maul: West", minlvl=45, map=429, end=11486, timer=1800, bosses=[11489, 11488, 11487, 11496, 11486]),
+    dict(V, id=9, name="Dire Maul: North", minlvl=45, map=429, end=11501, timer=1500, bosses=[14326, 14322, 14323, 14325, 14324, 11501]),
 ]
+# Classic leveling dungeons (WotLK 3.3.5 creature levels) for twink / leveling Mythic+. They keep their NATIVE creature
+# level (scale_level 0) so level 10-19 / 20-29 / 30-39 / 40-49 characters can run them as an alternative to battlegrounds.
+# bracket = top of the level band (19 = levels 10-19 ...). min_level = dungeon_access_template.min_level of the map.
+# (id, name, map, end boss, timer s, bosses, bracket, min_level)
+CLASSIC_LOW = [
+    (141, "Ragefire Chasm", 389, 11520, 1200, [11517, 11518, 11519, 11520], 19, 8),
+    (142, "Wailing Caverns", 43, 3654, 1800, [3671, 3669, 3670, 3673, 3653, 3674, 5775, 3654], 19, 10),
+    (143, "The Deadmines", 36, 639, 1800, [644, 642, 643, 1763, 646, 647, 639, 645], 19, 10),
+    (144, "Shadowfang Keep", 33, 4275, 1800, [3914, 3886, 3887, 4278, 4279, 4274, 3927, 4275], 19, 14),
+    (145, "Blackfathom Deeps", 48, 4829, 1800, [4887, 4831, 6243, 12902, 12876, 4832, 4830, 4829], 29, 19),
+    (146, "The Stockade", 34, 1716, 1200, [1696, 1666, 1717, 1663, 1720, 1716], 29, 15),
+    (147, "Gnomeregan", 90, 7800, 2100, [7361, 7079, 6235, 6229, 6228, 7800], 29, 15),
+    (148, "Razorfen Kraul", 47, 4421, 1800, [4424, 4428, 4420, 4422, 6168, 4842, 4425, 4421], 29, 17),
+    (149, "Scarlet Monastery: Graveyard", 189, 4543, 1200, [3983, 6489, 6490, 6488, 4543], 39, 20),
+    (150, "Scarlet Monastery: Library", 189, 6487, 1200, [3974, 6487], 39, 20),
+    (151, "Scarlet Monastery: Armory", 189, 3975, 1200, [3975], 39, 20),
+    (152, "Scarlet Monastery: Cathedral", 189, 3977, 1500, [4542, 3976, 3977], 39, 20),
+    (153, "Razorfen Downs", 129, 7358, 1800, [7355, 7357, 8567, 7354, 7356, 7358], 39, 25),
+    (154, "Uldaman", 70, 2748, 2400, [6910, 6906, 6907, 6908, 7228, 7023, 7206, 7291, 4854, 2748], 39, 30),
+    (155, "Zul'Farrak", 209, 7267, 2100, [8127, 7272, 7271, 7796, 7275, 7795, 7273, 7797, 10081, 10080, 7267], 49, 35),
+    (156, "Maraudon", 349, 12201, 2700, [13282, 12258, 12236, 12225, 12203, 13601, 13596, 12237, 12201], 49, 30),
+    (157, "Sunken Temple", 109, 5709, 2400, [8580, 5721, 5720, 5710, 5711, 5719, 5722, 8443, 5713, 5714, 5715, 5712, 5717, 5716, 5709], 49, 35),
+]
+for did, name, mp, end, timer, bosses, bracket, minlvl in CLASSIC_LOW:
+    DUNGEONS.append(dict(V, id=did, name=name, map=mp, end=end, timer=timer, bosses=bosses, bracket=bracket, minlvl=minlvl, scale=0, minreq=0))
+
 # Outland 5-mans: normal = id, heroic = id + 20. Normal mode is raised to level 70 (scale_level) so both are endgame.
 TBC5 = [
     (21, "Hellfire Ramparts", 543, 0, 1500, [17306, 17308, 17537, 17536], 8, ()),
@@ -121,7 +152,7 @@ for did, name, mp, end, timer, bosses, ip, chests in WOTLKR:
 
 # Keystone Keeper spawn examples: one just inside each instance entrance (areatrigger_teleport target, moved 3 yd).
 # value = (label, spawnMask for all difficulties of that map)
-KEEPER_MAPS = {230: ("Blackrock Depths", 1), 229: ("Blackrock Spire", 1), 329: ("Stratholme", 1), 289: ("Scholomance", 1), 429: ("Dire Maul", 1)}
+KEEPER_MAPS = {230: ("Blackrock Depths", 1), 229: ("Blackrock Spire", 1), 329: ("Stratholme", 1), 289: ("Scholomance", 1), 429: ("Dire Maul", 1), 189: ("Scarlet Monastery", 1)}
 for d in DUNGEONS:
     if d["map"] not in KEEPER_MAPS:
         m = 1
@@ -214,11 +245,11 @@ def main():
                 out[it] = max(out.get(it, 0), ch * mult if ch > 0 else 100 * mult / max(1, len(rows)))
         return out
 
-    def usable_item(it, ch):
+    def usable_item(it, ch, minreq=MIN_REQ_LEVEL):
         r = items.get(it)
         if not r or r["class"] not in ("2", "4") or int(r["Quality"]) < 3 or ch < MIN_CHANCE:
             return None
-        if int(r["RequiredLevel"]) < MIN_REQ_LEVEL or int(r["InventoryType"]) == 0 or int(r["duration"]) > 0:
+        if int(r["RequiredLevel"]) < minreq or int(r["InventoryType"]) == 0 or int(r["duration"]) > 0:
             return None
         if r["name"].startswith("Monster -") or "TEST" in r["name"].upper():
             return None
@@ -272,7 +303,7 @@ def main():
             if not lid:
                 continue
             for it, ch in loot(clt[lid]).items():
-                r = usable_item(it, ch)
+                r = usable_item(it, ch, d["minreq"])
                 if r:
                     pool[it] = (r["name"], ct[b]["name"])
         lv = [int(items[i]["ItemLevel"]) for i in pool]
@@ -280,7 +311,7 @@ def main():
         for g in d["chests"]:
             lid = int(got[g]["Data1"]) if "Data1" in got[g] else int(got[g]["data1"])
             for it, ch in loot(glt[lid]).items():
-                r = usable_item(it, ch)
+                r = usable_item(it, ch, d["minreq"])
                 if r and lo <= int(r["ItemLevel"]) <= hi:
                     pool[it] = (r["name"], got[g]["name"])
         per[d["name"]] = len(pool)
@@ -302,8 +333,8 @@ def main():
     lines.append(",\n".join(vals) + ";")
     out = os.path.join(HERE, "sql", "world", "41_mythic_plus_dungeons_pool.sql")
     open(out, "w").write("\n".join(lines) + "\n")
-    print("wrote %s: %d dungeons/raids, %d pool rows, %d distinct base items (x5 tiers = %d tier items), max base entry %d" % (
-        out, len(DUNGEONS), total, len(uniq), len(uniq) * 5, max(uniq)))
+    print("wrote %s: %d dungeons/raids, %d pool rows, %d distinct base items (x%d tiers = %d tier items), max base entry %d" % (
+        out, len(DUNGEONS), total, len(uniq), TIERS, len(uniq) * TIERS, max(uniq)))
     for k, v in per.items():
         print("   %-40s %3d items" % (k, v))
     if missing_spells:
@@ -318,7 +349,10 @@ def main():
     import math
     guid = GUID_BASE
     seen = set()
-    for r in parse(base, "areatrigger_teleport"):
+    # leveling-dungeon Keepers come after the older ones so the guids of the existing spawns do not move
+    low_maps = {row[2] for row in CLASSIC_LOW}
+    triggers = parse(base, "areatrigger_teleport")
+    for r in [t for t in triggers if int(t["target_map"]) not in low_maps] + [t for t in triggers if int(t["target_map"]) in low_maps]:
         mp = int(r["target_map"])
         if mp not in KEEPER_MAPS:
             continue

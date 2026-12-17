@@ -104,8 +104,8 @@ void Mgr::LoadConfig()
     _enabled              = sConfigMgr->GetOption<bool>("MythicPlus.Enable", true);
     _announceLogin        = sConfigMgr->GetOption<bool>("MythicPlus.AnnounceOnLogin", true);
     _countdownSec         = sConfigMgr->GetOption<uint32>("MythicPlus.CountdownSeconds", 10);
-    _startLevel           = uint8(std::clamp<uint32>(sConfigMgr->GetOption<uint32>("MythicPlus.StartLevel", 2), 2, 30));
-    _maxLevel             = uint8(std::clamp<uint32>(sConfigMgr->GetOption<uint32>("MythicPlus.MaxLevel", 30), 2, 99));
+    _maxLevel             = uint8(std::clamp<uint32>(sConfigMgr->GetOption<uint32>("MythicPlus.MaxLevel", 50), 2, 99));
+    _startLevel           = uint8(std::clamp<uint32>(sConfigMgr->GetOption<uint32>("MythicPlus.StartLevel", 2), 2, _maxLevel));
     _deathPenaltySec      = sConfigMgr->GetOption<uint32>("MythicPlus.DeathPenaltySeconds", 5);
     _requireFreshInstance = sConfigMgr->GetOption<bool>("MythicPlus.RequireFreshInstance", true);
     _requireGroupLeader   = sConfigMgr->GetOption<bool>("MythicPlus.RequireGroupLeader", false);
@@ -124,6 +124,8 @@ void Mgr::LoadConfig()
     _hpPerLevelHigh       = sConfigMgr->GetOption<float>("MythicPlus.Scaling.HealthPerLevelAbove10", 0.10f);
     _dmgPerLevel          = sConfigMgr->GetOption<float>("MythicPlus.Scaling.DamagePerLevel", 0.08f);
     _dmgPerLevelHigh      = sConfigMgr->GetOption<float>("MythicPlus.Scaling.DamagePerLevelAbove10", 0.10f);
+    _hpPerLevelTop        = sConfigMgr->GetOption<float>("MythicPlus.Scaling.HealthPerLevelAbove30", 0.05f);
+    _dmgPerLevelTop       = sConfigMgr->GetOption<float>("MythicPlus.Scaling.DamagePerLevelAbove30", 0.05f);
     _maxMult              = sConfigMgr->GetOption<float>("MythicPlus.Scaling.MaxMultiplier", 40.0f);
 
     _itemsPerPlayer       = sConfigMgr->GetOption<uint32>("MythicPlus.Loot.ItemsPerPlayer", 1);
@@ -168,6 +170,27 @@ void Mgr::LoadConfig()
     _raidRequireLeader    = sConfigMgr->GetOption<bool>("MythicPlus.Raid.RequireRaidLeader", true);
     _procRefIlvl          = std::max(1.0f, sConfigMgr->GetOption<float>("MythicPlus.Bonus.ProcReferenceItemLevel", 70.0f));
     _procScaleMax         = std::max(1.0f, sConfigMgr->GetOption<float>("MythicPlus.Bonus.ProcScaleMax", 5.0f));
+
+    // upgrade levels: base chance row for levels 1..10 (tier 0); higher tiers blend it toward its reverse
+    _upgradeBase = DefaultUpgradeBaseRow();
+    {
+        std::vector<float> vals;
+        std::string const baseChances = sConfigMgr->GetOption<std::string>("MythicPlus.Upgrade.BaseChances", "25,20,16,12,9,7,5,3,2,1");
+        for (std::string_view tok : Acore::Tokenize(baseChances, ',', false))
+        {
+            std::string t(tok);
+            t.erase(std::remove_if(t.begin(), t.end(), [](char c) { return c == ' ' || c == '	'; }), t.end());
+            if (Optional<float> v = Acore::StringTo<float>(t))
+                vals.push_back(std::max(0.f, *v));
+        }
+        if (vals.size() == UPGRADE_LEVELS)
+            std::copy(vals.begin(), vals.end(), _upgradeBase.begin());
+        else
+            LOG_ERROR("module", "[MythicPlus] MythicPlus.Upgrade.BaseChances needs exactly 10 numbers - using 25,20,16,12,9,7,5,3,2,1");
+    }
+    _upgradeKeeperEnabled = sConfigMgr->GetOption<bool>("MythicPlus.Upgrade.Keeper.Enable", true);
+    _shardsPerDungeon     = sConfigMgr->GetOption<uint32>("MythicPlus.Upgrade.ShardsPerDungeon", 1);
+    _shardsPerRaid        = sConfigMgr->GetOption<uint32>("MythicPlus.Upgrade.ShardsPerRaid", 1);
 }
 
 void Mgr::LoadData()
@@ -179,6 +202,7 @@ void Mgr::LoadData()
     _tiers.clear();
     _bonuses.clear();
     _procSpells.clear();
+    _upgradeStats.clear();
 
     if (QueryResult r = WorldDatabase.Query("SELECT `id`, `name`, `map_id`, `end_boss_entry`, `timer_sec`, `boss_entries`, `enabled`, `kind`, `difficulty_mask`, `bracket`, "
         "`req_ip_state`, `min_level`, `scale_level`, `hp_mult`, `dmg_mult` FROM `mythic_plus_dungeons`"))
@@ -264,9 +288,75 @@ void Mgr::LoadData()
         } while (r->NextRow());
     }
 
+    // upgrade ladders (must be loaded before the bonus pool, which checks upgrade_stat against them)
+    uint32 ladderSteps = 0, ladderCustom = 0;
+    if (QueryResult r = WorldDatabase.Query("SELECT `stat`, `level`, `stat_name`, `item_mod`, `amount`, `enchant_id`, `custom`, `fallback_enchant_id` FROM `mythic_plus_upgrade_ladder` ORDER BY `stat`, `level`"))
+    {
+        do
+        {
+            Field* f = r->Fetch();
+            uint8 stat = f[0].Get<uint8>();
+            uint8 level = f[1].Get<uint8>();
+            if (!stat || level < 1 || level > UPGRADE_LEVELS)
+                continue;
+            UpgradeStat& us = _upgradeStats[stat];
+            us.id = stat;
+            us.name = f[2].Get<std::string>();
+            us.itemMod = f[3].Get<uint32>();
+            uint32 amount = f[4].Get<uint32>();
+            uint32 enchantId = f[5].Get<uint32>();
+            bool custom = f[6].Get<uint8>() != 0;
+            uint32 fallbackId = f[7].Get<uint32>();
+            // the enchant must exist and be exactly "+amount <item_mod>" (single stat effect)
+            auto check = [&](uint32 id) -> bool
+            {
+                SpellItemEnchantmentEntry const* e = id ? sSpellItemEnchantmentStore.LookupEntry(id) : nullptr;
+                if (!e)
+                    return false;
+                if (e->type[0] != ITEM_ENCHANTMENT_TYPE_STAT || e->spellid[0] != us.itemMod || e->amount[0] != amount || e->type[1] || e->type[2])
+                {
+                    LOG_WARN("module", "[MythicPlus] upgrade ladder {} level {}: enchant {} is type {} stat {} amount {}, expected stat {} amount {}",
+                        us.name, level, id, e->type[0], e->spellid[0], e->amount[0], us.itemMod, amount);
+                    return false;
+                }
+                return true;
+            };
+            if (!check(enchantId))
+            {
+                if (fallbackId && fallbackId != enchantId && check(fallbackId))
+                {
+                    LOG_WARN("module", "[MythicPlus] upgrade ladder {} level {}: enchant {} unusable, using server-only enchant {} (no client tooltip line)", us.name, level, enchantId, fallbackId);
+                    enchantId = fallbackId;
+                    custom = true;
+                }
+                else
+                {
+                    LOG_ERROR("module", "[MythicPlus] upgrade ladder {} level {}: neither enchant {} nor fallback {} is a valid +{} stat {} enchant (import sql/world/46_*.sql and restart) - level unusable",
+                        us.name, level, enchantId, fallbackId, amount, us.itemMod);
+                    continue;
+                }
+            }
+            UpgradeStep& s = us.steps[level - 1];
+            s.amount = amount;
+            s.enchantId = enchantId;
+            s.custom = custom;
+            ++ladderSteps;
+            if (s.custom)
+                ++ladderCustom;
+        } while (r->NextRow());
+    }
+    for (auto it = _upgradeStats.begin(); it != _upgradeStats.end();)
+    {
+        bool any = false;
+        for (UpgradeStep const& s : it->second.steps)
+            any = any || s.enchantId;
+        it = any ? std::next(it) : _upgradeStats.erase(it);
+    }
+    LOG_INFO("server.loading", ">> [MythicPlus] {} upgrade ladders, {} usable steps ({} on server-only enchant rows)", _upgradeStats.size(), ladderSteps, ladderCustom);
+
     if (QueryResult r = WorldDatabase.Query("SELECT `bonus_id`, `name`, `description`, `type`, `spell_id`, `enchant_id`, `proc_chance`, `icd_ms`, `scaling_stat`, `coefficient`, "
         "`flat_value`, `bp_effect`, `target`, `item_class`, `item_subclass_mask`, `inventory_type_mask`, `item_entries`, `min_key_level`, `weight`, `enabled`, "
-        "`min_req_level`, `max_req_level`, `ilvl_scaling` FROM `mythic_plus_bonus_pool`"))
+        "`min_req_level`, `max_req_level`, `ilvl_scaling`, `upgrade_stat` FROM `mythic_plus_bonus_pool`"))
     {
         do
         {
@@ -296,13 +386,23 @@ void Mgr::LoadData()
             b.minReqLevel = f[20].Get<uint8>();
             b.maxReqLevel = f[21].Get<uint8>();
             b.ilvlScaling = f[22].Get<uint8>() != 0;
+            b.upgradeStat = b.type == BONUS_STAT_ENCHANT ? f[23].Get<uint8>() : 0;
 
             if (b.type == 0 || b.type >= BONUS_TYPE_MAX)
             {
                 LOG_ERROR("module", "[MythicPlus] bonus {} has unknown type {} - disabled", b.id, b.type);
                 b.enabled = false;
             }
-            if (b.type == BONUS_STAT_ENCHANT && !sSpellItemEnchantmentStore.LookupEntry(b.enchantId))
+            if (b.IsLadder())
+            {
+                // amount comes from the ladder; enchant_id only describes bonuses rolled before this row became a ladder row
+                if (!GetUpgradeStat(b.upgradeStat))
+                {
+                    LOG_ERROR("module", "[MythicPlus] bonus {} uses upgrade_stat {} which has no usable rows in mythic_plus_upgrade_ladder - disabled", b.id, b.upgradeStat);
+                    b.enabled = false;
+                }
+            }
+            else if (b.type == BONUS_STAT_ENCHANT && !sSpellItemEnchantmentStore.LookupEntry(b.enchantId))
             {
                 LOG_ERROR("module", "[MythicPlus] bonus {} uses enchant_id {} which is not in SpellItemEnchantment.dbc - disabled", b.id, b.enchantId);
                 b.enabled = false;
@@ -336,7 +436,7 @@ void Mgr::LoadItemBonuses()
     std::unique_lock<std::shared_mutex> g(_bonusLock);
     _itemBonuses.clear();
     uint32 count = 0;
-    if (QueryResult r = CharacterDatabase.Query("SELECT `item_guid`, `bonus_id`, `enchant_slot` FROM `mythic_item_bonus`"))
+    if (QueryResult r = CharacterDatabase.Query("SELECT `item_guid`, `bonus_id`, `enchant_slot`, `enchant_id`, `upgrade_level`, `source` FROM `mythic_item_bonus`"))
     {
         do
         {
@@ -344,6 +444,9 @@ void Mgr::LoadItemBonuses()
             ItemBonus ib;
             ib.bonusId = f[1].Get<uint32>();
             ib.enchantSlot = f[2].Get<uint8>();
+            ib.enchantId = f[3].Get<uint32>();
+            ib.upgradeLevel = f[4].Get<uint8>();
+            ib.source = f[5].Get<uint8>();
             _itemBonuses[f[0].Get<uint32>()].push_back(ib);
             ++count;
         } while (r->NextRow());
@@ -435,22 +538,26 @@ uint32 Mgr::BaseEntryOf(uint32 entry)
     return entry;
 }
 
-float Mgr::HealthMultiplier(uint8 level) const
+// three compounding bands: +2..+10 PerLevel, +11..+30 PerLevelAbove10, +31..+50 PerLevelAbove30 (capped by MaxMultiplier)
+static float KeyMultiplier(uint8 level, float base, float perLevel, float perLevelHigh, float perLevelTop, float maxMult)
 {
     uint8 low = std::min<uint8>(level, 10);
-    float m = _hpBase * std::pow(1.f + _hpPerLevel, float(low > 1 ? low - 1 : 0));
+    float m = base * std::pow(1.f + perLevel, float(low > 1 ? low - 1 : 0));
     if (level > 10)
-        m *= std::pow(1.f + _hpPerLevelHigh, float(level - 10));
-    return std::min(m, _maxMult);
+        m *= std::pow(1.f + perLevelHigh, float(std::min<uint8>(level, 30) - 10));
+    if (level > 30)
+        m *= std::pow(1.f + perLevelTop, float(level - 30));
+    return std::min(m, maxMult);
+}
+
+float Mgr::HealthMultiplier(uint8 level) const
+{
+    return KeyMultiplier(level, _hpBase, _hpPerLevel, _hpPerLevelHigh, _hpPerLevelTop, _maxMult);
 }
 
 float Mgr::DamageMultiplier(uint8 level) const
 {
-    uint8 low = std::min<uint8>(level, 10);
-    float m = _dmgBase * std::pow(1.f + _dmgPerLevel, float(low > 1 ? low - 1 : 0));
-    if (level > 10)
-        m *= std::pow(1.f + _dmgPerLevelHigh, float(level - 10));
-    return std::min(m, _maxMult);
+    return KeyMultiplier(level, _dmgBase, _dmgPerLevel, _dmgPerLevelHigh, _dmgPerLevelTop, _maxMult);
 }
 
 float Mgr::RaidHealthMultiplier(uint8 level) const
@@ -511,13 +618,25 @@ std::vector<uint8> Mgr::AvailableBrackets(Player* player) const
 uint8 Mgr::HomeBracket(Player* player) const
 {
     std::vector<uint8> b = AvailableBrackets(player);
-    return b.empty() ? 60 : b.back();
+    if (b.empty())
+        return 60;
+    // brackets are the top of their level band (19 = levels 10-19 ... 80): a level 15 twink gets 19, a level 25 one 29,
+    // 50-60 gets 60. Above the highest unlocked bracket (e.g. level 72 without Northrend) the highest one, as before.
+    if (player)
+        for (uint8 x : b) // ascending
+            if (x >= player->GetLevel())
+                return x;
+    return b.back();
 }
 
 char const* Mgr::BracketName(uint8 bracket)
 {
     switch (bracket)
     {
+        case 19: return "Classic 10-19";
+        case 29: return "Classic 20-29";
+        case 39: return "Classic 30-39";
+        case 49: return "Classic 40-49";
         case 70: return "Outland";
         case 80: return "Northrend";
         default: return "Classic";
@@ -1509,6 +1628,7 @@ void Mgr::FinishRun(Map* map, Run* run, RunResult result)
         if (result != RESULT_ABANDONED)
         {
             Announce(map, result == RESULT_TIMED ? std::string("Mythic+ raid cleared!") : std::string("Mythic+ raid cleared (over time)"), true);
+            GiveUpgradeShards(map, run);
             GiveRewards(map, run, result, result == RESULT_TIMED ? 1 : -1);
         }
         SaveRunLog(run, result, 0, members);
@@ -1564,7 +1684,10 @@ void Mgr::FinishRun(Map* map, Run* run, RunResult result)
         Announce(map, change > 0 ? "Mythic+ timed! +" + std::to_string(change) : std::string("Mythic+ completed (over time)"), true);
 
     if (result == RESULT_TIMED || result == RESULT_OVERTIME)
+    {
+        GiveUpgradeShards(map, run);
         GiveRewards(map, run, result, change);
+    }
     SaveRunLog(run, result, change, members);
 }
 

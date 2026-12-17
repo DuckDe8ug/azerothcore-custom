@@ -6,7 +6,7 @@ the bag icon is a red "?" and the sheathed weapon is invisible. Every player who
     python3 tools/make_client_patch.py /path/to/server/data/dbc/Item.dbc --items item_dbc_rows.tsv [--out out_dir] [--name patch-M.MPQ]
 
   --items is a tab- or comma-separated dump of the rows the module added to world.item_dbc, e.g.
-    mysql -uacore -p -N -B acore_world -e "SELECT ID,ClassID,SubclassID,Sound_Override_Subclassid,Material,DisplayInfoID,InventoryType,SheatheType FROM item_dbc WHERE ID = 99000 OR (ID BETWEEN 1000000 AND 1999999)" > item_dbc_rows.tsv
+    mysql -uacore -p -N -B acore_world -e "SELECT ID,ClassID,SubclassID,Sound_Override_Subclassid,Material,DisplayInfoID,InventoryType,SheatheType FROM item_dbc WHERE ID IN (99000, 99001) OR (ID BETWEEN 1000000 AND 1999999)" > item_dbc_rows.tsv
   (this way the patch always matches what is really in your database, including items you added to the loot pool)
 
 Use the Item.dbc your worldserver loads (DataDir/dbc/Item.dbc - it was extracted from your own client, so it is the

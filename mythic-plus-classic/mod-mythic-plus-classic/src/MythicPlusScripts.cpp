@@ -7,6 +7,7 @@
 #include "CommandScript.h"
 #include "GlobalScript.h"
 #include "Creature.h"
+#include "Bag.h"
 #include "Item.h"
 #include "Map.h"
 #include "ObjectMgr.h"
@@ -16,6 +17,7 @@
 #include "Spell.h"
 #include "SpellInfo.h"
 #include "WorldSession.h"
+#include <cmath>
 #include <sstream>
 
 using namespace MythicPlus;
@@ -52,12 +54,42 @@ namespace
             for (ItemBonus const& ib : sMythicPlus->GetItemBonuses(item->GetGUID().GetCounter()))
                 if (Bonus const* b = sMythicPlus->GetBonus(ib.bonusId))
                 {
-                    handler->PSendSysMessage("[slot {}] {} : #{} {}", slot, item->GetTemplate()->Name1, b->id, sMythicPlus->DescribeBonus(b, p));
+                    handler->PSendSysMessage("[slot {}] {} : #{} {}", slot, item->GetTemplate()->Name1, b->id, sMythicPlus->DescribeItemBonus(ib, p));
                     ++n;
                 }
         }
         if (!n)
             handler->SendSysMessage("No Mythic+ bonuses on your equipped items or backpack.");
+    }
+
+    // weapons and armor the Keystone Keeper can upgrade: equipped first, then backpack, then bags
+    std::vector<Item*> KeeperEligibleItems(Player* p)
+    {
+        std::vector<Item*> out;
+        auto consider = [&](Item* it) { if (it && sMythicPlus->IsKeeperEligible(p, it)) out.push_back(it); };
+        for (uint8 s = EQUIPMENT_SLOT_START; s < EQUIPMENT_SLOT_END; ++s)
+            consider(p->GetItemByPos(INVENTORY_SLOT_BAG_0, s));
+        for (uint8 s = INVENTORY_SLOT_ITEM_START; s < INVENTORY_SLOT_ITEM_END; ++s)
+            consider(p->GetItemByPos(INVENTORY_SLOT_BAG_0, s));
+        for (uint8 b = INVENTORY_SLOT_BAG_START; b < INVENTORY_SLOT_BAG_END; ++b)
+            if (Bag* bag = p->GetBagByPos(b))
+                for (uint32 s = 0; s < bag->GetBagSize(); ++s)
+                    consider(bag->GetItemByPos(uint8(s)));
+        return out;
+    }
+
+    void ShowUpgradeHelp(Player* player)
+    {
+        uint8 src = sMythicPlus->PlayerUpgradeLevelSource(player);
+        uint8 tier = sMythicPlus->UpgradeTierForLevel(src);
+        std::ostringstream row;
+        for (uint8 l = 1; l <= UPGRADE_LEVELS; ++l)
+            row << (l > 1 ? "  " : "") << uint32(l) << ":" << (std::round(sMythicPlus->UpgradeChance(l, tier) * 10.f) / 10.f) << "%";
+        Say(player, "A shard gives the item one random stat upgrade (level 1-10). Each finished Mythic+ dungeon or raid gives one shard to every player inside.");
+        Say(player, "The level is rolled from your tier: your keystone level, or your best timed raid level if that gives a higher tier. You: level " +
+            std::to_string(src) + " = tier " + std::to_string(tier) + ".");
+        Say(player, "Chances: " + row.str());
+        Say(player, "One upgrade per item. A new shard only replaces it if the new upgrade level is higher; the shard is used either way. Upgraded items can no longer be refunded to a vendor.");
     }
 
     bool TryStart(Player* player)
@@ -212,10 +244,20 @@ enum KeeperActions
     ACTION_TOKEN,
     ACTION_RAID_MENU,
     ACTION_RAID_START,
-    ACTION_GET_KEY_BRACKET = 100,  // + bracket (60 / 70 / 80)
+    ACTION_UPGRADE_MENU,
+    ACTION_UPGRADE_HELP,
+    ACTION_GET_KEY_BRACKET = 100,  // + bracket (19 / 29 / 39 / 49 / 60 / 70 / 80)
     ACTION_MOVE_BRACKET    = 200,  // + bracket
     ACTION_RAID_LEVEL      = 1000, // + level
 };
+
+// gossip senders for the upgrade menu (the normal menu uses GOSSIP_SENDER_MAIN = 1)
+enum KeeperSenders
+{
+    SENDER_UPGRADE_PAGE = 50, // action = page number
+    SENDER_UPGRADE_ITEM = 51, // action = item guid (low part)
+};
+constexpr uint32 UPGRADE_ITEMS_PER_PAGE = 15;
 
 class npc_mythic_keystone_keeper : public CreatureScript
 {
@@ -263,12 +305,68 @@ public:
         }
         AddGossipItemFor(player, GOSSIP_ICON_CHAT, "Which affixes are active this week?", GOSSIP_SENDER_MAIN, ACTION_AFFIXES);
         AddGossipItemFor(player, GOSSIP_ICON_CHAT, "Show the Mythic+ bonuses on my gear.", GOSSIP_SENDER_MAIN, ACTION_BONUSES);
+        if (sMythicPlus->_bonusEnabled && sMythicPlus->_upgradeKeeperEnabled)
+            AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, "Upgrade a weapon or armor piece with a Mythic Upgrade Shard (you have " +
+                std::to_string(player->GetItemCount(ITEM_UPGRADE_SHARD, false)) + ").", GOSSIP_SENDER_MAIN, ACTION_UPGRADE_MENU);
         SendGossipMenuFor(player, NPC_TEXT_KEEPER, creature->GetGUID());
         return true;
     }
 
-    bool OnGossipSelect(Player* player, Creature* creature, uint32 /*sender*/, uint32 action) override
+    void ShowUpgradePage(Player* player, Creature* creature, uint32 page)
     {
+        ClearGossipMenuFor(player);
+        std::vector<Item*> items = KeeperEligibleItems(player);
+        uint32 pages = std::max<uint32>(1, (uint32(items.size()) + UPGRADE_ITEMS_PER_PAGE - 1) / UPGRADE_ITEMS_PER_PAGE);
+        page = std::min(page, pages - 1);
+        uint32 shards = player->GetItemCount(ITEM_UPGRADE_SHARD, false);
+        if (items.empty())
+            Say(player, "None of your equipped or carried weapons and armor can take a Keeper upgrade (items that rolled a Mythic+ bonus on drop cannot).");
+        for (uint32 i = page * UPGRADE_ITEMS_PER_PAGE; i < items.size() && i < (page + 1) * UPGRADE_ITEMS_PER_PAGE; ++i)
+        {
+            Item* it = items[i];
+            std::string label = std::string(it->IsEquipped() ? "[Equipped] " : "") + it->GetTemplate()->Name1;
+            ItemBonus kb;
+            if (sMythicPlus->GetKeeperBonus(it, kb))
+                label += " - now upgrade level " + std::to_string(kb.upgradeLevel);
+            std::string popup = "Spend 1 Mythic Upgrade Shard on " + it->GetTemplate()->Name1 + "? " +
+                (kb.bonusId ? "The new roll only replaces the current upgrade if its upgrade level is higher; the shard is used either way."
+                            : "It gets one random stat upgrade and can no longer be refunded to a vendor.");
+            AddGossipItemFor(player, GOSSIP_ICON_INTERACT_1, label, SENDER_UPGRADE_ITEM, it->GetGUID().GetCounter(), popup, 0, false);
+        }
+        if (page + 1 < pages)
+            AddGossipItemFor(player, GOSSIP_ICON_TALK, "Next page (" + std::to_string(page + 2) + "/" + std::to_string(pages) + ")", SENDER_UPGRADE_PAGE, page + 1);
+        if (page > 0)
+            AddGossipItemFor(player, GOSSIP_ICON_TALK, "Previous page", SENDER_UPGRADE_PAGE, page - 1);
+        AddGossipItemFor(player, GOSSIP_ICON_CHAT, "How do upgrades work? (you have " + std::to_string(shards) + " shard" + (shards == 1 ? "" : "s") + ")",
+            GOSSIP_SENDER_MAIN, ACTION_UPGRADE_HELP);
+        SendGossipMenuFor(player, NPC_TEXT_KEEPER, creature->GetGUID());
+    }
+
+    bool OnGossipSelect(Player* player, Creature* creature, uint32 sender, uint32 action) override
+    {
+        if (sender == SENDER_UPGRADE_PAGE || (sender == GOSSIP_SENDER_MAIN && action == ACTION_UPGRADE_MENU))
+        {
+            ShowUpgradePage(player, creature, sender == SENDER_UPGRADE_PAGE ? action : 0);
+            return true;
+        }
+        if (sender == SENDER_UPGRADE_ITEM)
+        {
+            CloseGossipMenuFor(player);
+            Item* item = player->GetItemByGuid(ObjectGuid::Create<HighGuid::Item>(action));
+            std::string msg;
+            if (!item)
+                msg = "That item is no longer in your bags.";
+            else
+                sMythicPlus->KeeperUpgrade(player, item, msg);
+            Say(player, msg);
+            return true;
+        }
+        if (sender == GOSSIP_SENDER_MAIN && action == ACTION_UPGRADE_HELP)
+        {
+            CloseGossipMenuFor(player);
+            ShowUpgradeHelp(player);
+            return true;
+        }
         if (action == ACTION_RAID_MENU)
         {
             ClearGossipMenuFor(player);
@@ -430,6 +528,8 @@ public:
             { "clearbonus", HandleClearBonus, SEC_GAMEMASTER, Console::No },
             { "rollbonus",  HandleRollBonus,  SEC_GAMEMASTER, Console::No },
             { "tieritem",   HandleTierItem,   SEC_GAMEMASTER, Console::No },
+            { "upgrade",    HandleUpgradeInfo, SEC_PLAYER,    Console::No },
+            { "giveshard",  HandleGiveShard,  SEC_GAMEMASTER, Console::No },
             { "reload",     HandleReload,     SEC_ADMINISTRATOR, Console::Yes },
         };
         static ChatCommandTable commandTable =
@@ -441,9 +541,9 @@ public:
 
     static bool HandleHelp(ChatHandler* handler)
     {
-        handler->SendSysMessage("Mythic+ commands: .mplus key | start | status | abandon | affixes | bonus | dungeons [60|70|80|raid] | bracket <60|70|80>");
+        handler->SendSysMessage("Mythic+ commands: .mplus key | start | status | abandon | affixes | bonus | upgrade | dungeons [19|29|39|49|60|70|80|raid] | bracket <19|29|39|49|60|70|80>");
         handler->SendSysMessage("Raids: .mplus raid info | raid level <n> | raid start (raid leader, fresh raid instance; .mplus start works too)");
-        handler->SendSysMessage("GM: .mplus raid setbest <best> (selected player) | givekey <dungeonId> <level> | complete | setaffixes <1,3,8|off> | testkit | addbonus <bonusId> [slot] | clearbonus [slot] | rollbonus <keyLevel> [slot] | tieritem <baseEntry> <tier> | reload");
+        handler->SendSysMessage("GM: .mplus raid setbest <best> (selected player) | givekey <dungeonId> <level> | complete | setaffixes <1,3,8|off> | testkit | addbonus <bonusId> [slot] [upgradeLevel] | clearbonus [slot] | rollbonus <keyLevel> [slot] | tieritem <baseEntry> <tier> | giveshard [count] | reload");
         handler->SendSysMessage("Equipment slots: 0 head, 2 shoulders, 4 chest, 9 hands, 15 main hand, 16 off hand, 17 ranged (default 15).");
         return true;
     }
@@ -513,7 +613,7 @@ public:
         {
             if (f == "raid" && !d->IsRaid())
                 continue;
-            if ((f == "60" || f == "70" || f == "80") && (d->IsRaid() || std::to_string(d->bracket) != f))
+            if (!f.empty() && f != "raid" && (d->IsRaid() || std::to_string(d->bracket) != f))
                 continue;
             if (f.empty() && d->IsRaid())
                 continue;
@@ -524,7 +624,7 @@ public:
             ++shown;
         }
         if (f.empty())
-            handler->SendSysMessage("(raids: .mplus dungeons raid, one bracket: .mplus dungeons 70)");
+            handler->SendSysMessage("(raids: .mplus dungeons raid, one bracket: .mplus dungeons 19|29|39|49|60|70|80)");
         if (!shown)
             handler->SendSysMessage("Nothing matches.");
         return true;
@@ -537,7 +637,7 @@ public:
         std::vector<uint8> av = sMythicPlus->AvailableBrackets(p);
         if (std::find(av.begin(), av.end(), bracket) == av.end())
         {
-            handler->SendSysMessage("That bracket is not unlocked for you (60 Classic, 70 Outland, 80 Northrend).");
+            handler->SendSysMessage("That bracket is not unlocked for you (19/29/39/49 Classic leveling 10-19/20-29/30-39/40-49, 60 Classic, 70 Outland, 80 Northrend).");
             return true;
         }
         Keystone nk = sMythicPlus->CreateNewKeystone(p, k.Valid() ? k.level : sMythicPlus->_startLevel, 0, bracket);
@@ -640,7 +740,7 @@ public:
         return item;
     }
 
-    static bool HandleAddBonus(ChatHandler* handler, uint32 bonusId, Optional<uint8> slot)
+    static bool HandleAddBonus(ChatHandler* handler, uint32 bonusId, Optional<uint8> slot, Optional<uint8> level)
     {
         Bonus const* b = sMythicPlus->GetBonus(bonusId);
         if (!b)
@@ -652,8 +752,15 @@ public:
         if (!item)
             return true;
         Player* target = handler->getSelectedPlayerOrSelf();
-        if (sMythicPlus->AddBonusToItem(target, item, b, false))
-            handler->PSendSysMessage("Added to {}: {}", item->GetTemplate()->Name1, sMythicPlus->DescribeBonus(b, target));
+        uint8 lvl = uint8(std::min<uint32>(level.value_or(0), UPGRADE_LEVELS));
+        if (sMythicPlus->AddBonusToItem(target, item, b, false, lvl))
+        {
+            std::string text = sMythicPlus->DescribeBonus(b, target);
+            for (ItemBonus const& ib : sMythicPlus->GetItemBonuses(item->GetGUID().GetCounter()))
+                if (ib.bonusId == b->id)
+                    text = sMythicPlus->DescribeItemBonus(ib, target);
+            handler->PSendSysMessage("Added to {}: {}", item->GetTemplate()->Name1, text);
+        }
         else
             handler->SendSysMessage("Could not add: already present, or no free enchant slot for a stat bonus.");
         return true;
@@ -694,6 +801,28 @@ public:
         uint8 keyLevel = lt ? lt->minKey : 2;
         if (!sMythicPlus->GiveTierItem(target, baseEntry, tier, keyLevel, true))
             handler->PSendSysMessage("Item {} does not exist. Import sql/world/42_mythic_plus_tier_items.sql (and add the base item to mythic_plus_loot_pool) and restart.", Mgr::TierEntry(baseEntry, tier));
+        return true;
+    }
+
+    static bool HandleUpgradeInfo(ChatHandler* handler)
+    {
+        ShowUpgradeHelp(handler->GetSession()->GetPlayer());
+        return true;
+    }
+
+    static bool HandleGiveShard(ChatHandler* handler, Optional<uint32> count)
+    {
+        Player* target = handler->getSelectedPlayerOrSelf();
+        uint32 n = std::clamp<uint32>(count.value_or(1), 1, 200);
+        ItemPosCountVec dest;
+        if (!target || target->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, ITEM_UPGRADE_SHARD, n) != EQUIP_ERR_OK)
+        {
+            handler->SendSysMessage("Cannot store the shards (bags full, or item 99001 missing - import 43_mythic_plus_npcs_items.sql and restart).");
+            return true;
+        }
+        if (Item* it = target->StoreNewItem(dest, ITEM_UPGRADE_SHARD, true))
+            target->SendNewItem(it, n, true, false);
+        handler->PSendSysMessage("Gave {} Mythic Upgrade Shard(s) to {}.", n, target->GetName());
         return true;
     }
 

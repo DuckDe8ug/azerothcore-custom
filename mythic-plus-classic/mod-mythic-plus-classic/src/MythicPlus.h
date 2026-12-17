@@ -14,6 +14,8 @@
 #include "Define.h"
 #include "ObjectGuid.h"
 #include "Position.h"
+#include "MythicUpgradeMath.h"
+#include <array>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -35,6 +37,7 @@ namespace MythicPlus
 {
     // ---- fixed IDs (change them here AND in the SQL if they collide with something on your server) ----
     constexpr uint32 ITEM_KEYSTONE        = 99000;   // "Mythic Keystone" token (the real key data lives in characters.mythic_plus_keystone)
+    constexpr uint32 ITEM_UPGRADE_SHARD   = 99001;   // "Mythic Upgrade Shard", soulbound, paid to the Keystone Keeper for one item upgrade
     constexpr uint32 NPC_KEYSTONE_KEEPER  = 900010;  // gossip NPC
     constexpr uint32 NPC_SANGUINE_ICHOR   = 900011;  // Sanguine affix pool marker
     constexpr uint32 NPC_EXPLOSIVE_ORB    = 900012;  // Explosive affix orb
@@ -87,7 +90,7 @@ namespace MythicPlus
         bool enabled = true;
         uint8 kind = 0;            // 0 dungeon (keystone), 1 raid (raid level)
         uint8 difficultyMask = 0;  // bit (1 << map difficulty); 0 = any
-        uint8 bracket = 60;        // keystone bracket: 60 / 70 / 80
+        uint8 bracket = 60;        // keystone bracket = top of its level band: 19 / 29 / 39 / 49 (Classic leveling), 60 / 70 / 80
         uint8 reqIpState = 0;      // mod-individual-progression state needed
         uint8 minLevel = 0;        // character level needed
         uint8 scaleLevel = 0;      // raise lower level enemies to this level (0 = keep)
@@ -141,14 +144,41 @@ namespace MythicPlus
         uint8 minReqLevel = 0;   // item RequiredLevel band (0 = no bound)
         uint8 maxReqLevel = 0;
         bool ilvlScaling = false; // flat value * item level / reference item level
+        uint8 upgradeStat = 0;    // type 1 only: > 0 = the amount comes from mythic_plus_upgrade_ladder (stat id), rolled as upgrade level 1..10
 
+        bool IsLadder() const { return type == BONUS_STAT_ENCHANT && upgradeStat != 0; }
         bool IsProc() const { return type >= BONUS_PROC_ON_HIT_TAKEN && type < BONUS_TYPE_MAX; }
+    };
+
+    enum BonusSource : uint8
+    {
+        SOURCE_DROP   = 0, // rolled on a Mythic+ reward / loot
+        SOURCE_KEEPER = 1, // bought from the Keystone Keeper with a Mythic Upgrade Shard
     };
 
     struct ItemBonus
     {
         uint32 bonusId = 0;
         uint8 enchantSlot = 255; // 255 = no enchant slot used (proc-only)
+        uint32 enchantId = 0;    // enchant actually written into the slot (0 = old row: use the bonus row's enchant_id)
+        uint8 upgradeLevel = 0;  // 1..10 for upgrade-ladder stat bonuses, 0 otherwise
+        uint8 source = SOURCE_DROP;
+    };
+
+    // one step of a stat's upgrade ladder (world.mythic_plus_upgrade_ladder)
+    struct UpgradeStep
+    {
+        uint32 amount = 0;
+        uint32 enchantId = 0;
+        bool custom = false;     // enchant row exists only in the server's spellitemenchantment_dbc (client shows no tooltip line)
+    };
+
+    struct UpgradeStat
+    {
+        uint8 id = 0;
+        std::string name;        // "Strength"
+        uint32 itemMod = 0;      // ItemModType the enchant must apply
+        std::array<UpgradeStep, UPGRADE_LEVELS> steps{};
     };
 
     struct Keystone
@@ -269,7 +299,7 @@ namespace MythicPlus
         static uint8 GetIpState(Player* player);
         bool CanUseDungeon(Player* player, Dungeon const* d) const;
         std::vector<uint8> AvailableBrackets(Player* player) const; // ascending
-        uint8 HomeBracket(Player* player) const;
+        uint8 HomeBracket(Player* player) const; // lowest unlocked bracket that covers the character's level, else the highest unlocked
         static char const* BracketName(uint8 bracket);
         std::vector<Dungeon const*> AllDungeons() const; // sorted by id
         Dungeon const* FindRaidForMap(Map* map) const;
@@ -305,13 +335,30 @@ namespace MythicPlus
 
         // ---------- bonuses ----------
         std::vector<ItemBonus> GetItemBonuses(uint32 itemGuidLow);
-        bool AddBonusToItem(Player* owner, Item* item, Bonus const* bonus, bool announce);
+        // upgradeLevel: ladder bonuses only, 1..10 (0 = roll at tier 0). source: SOURCE_DROP / SOURCE_KEEPER
+        bool AddBonusToItem(Player* owner, Item* item, Bonus const* bonus, bool announce, uint8 upgradeLevel = 0, uint8 source = SOURCE_DROP);
         void ClearItemBonuses(Player* owner, Item* item);
         enum RollMode : uint8 { ROLL_MYTHIC = 0, ROLL_EXPLICIT = 1, ROLL_ANY_LOOT = 2 };
         uint32 RollBonuses(Player* owner, Item* item, uint8 keyLevel, RollMode mode);
         void OnItemObtained(Player* player, Item* item);
         void GiveTestKit(Player* player);
         std::string DescribeBonus(Bonus const* bonus, Player* forPlayer) const;
+        std::string DescribeItemBonus(ItemBonus const& ib, Player* forPlayer) const; // what is on this item copy (amount, upgrade level, source)
+        uint32 EffectiveEnchant(ItemBonus const& ib) const;
+
+        // ---------- upgrade levels / Keystone Keeper upgrades ----------
+        UpgradeStep const* GetUpgradeStep(uint8 stat, uint8 level) const;
+        UpgradeStat const* GetUpgradeStat(uint8 stat) const;
+        uint8 UpgradeTierForLevel(uint8 keyOrRaidLevel) const;   // 0..9 (same bands as mythic_plus_loot_tiers)
+        uint8 RollUpgradeLevel(uint8 tier) const;                // 1..10 from the tier's chance row
+        float UpgradeChance(uint8 level, uint8 tier) const { return UpgradeLevelChance(_upgradeBase, level, tier); }
+        uint8 PlayerUpgradeLevelSource(Player* player);          // max(current keystone level, best timed raid level)
+        bool IsKeeperEligible(Player* player, Item* item, std::string* why = nullptr);
+        bool GetKeeperBonus(Item* item, ItemBonus& out);         // true = the item carries a Keystone Keeper upgrade
+        uint8 FindFreeStatSlot(Item* item) const;                // enchant slot a stat bonus would use, 255 = none free
+        bool KeeperUpgrade(Player* player, Item* item, std::string& message); // consumes 1 shard when it gets to the roll
+        void GiveUpgradeShards(Map* map, Run* run);
+        bool RemoveItemBonus(Player* owner, Item* item, uint32 bonusId);
         void HandleProcHitTaken(Player* victim, Unit* attacker, uint32 damage);
         void HandleProcSpellCast(Player* caster, Unit* target, SpellInfo const* spellInfo);
         void HandleProcMeleeHit(Player* attacker, Unit* victim, uint32 damage);
@@ -329,7 +376,7 @@ namespace MythicPlus
         bool _announceLogin = true;
         uint32 _countdownSec = 10;
         uint8 _startLevel = 2;
-        uint8 _maxLevel = 30;
+        uint8 _maxLevel = 50;
         uint32 _deathPenaltySec = 5;
         bool _requireFreshInstance = true;
         bool _requireGroupLeader = false;
@@ -342,6 +389,7 @@ namespace MythicPlus
         bool _allowReroll = true;
         float _hpPerLevel = 0.08f, _hpPerLevelHigh = 0.10f;
         float _dmgPerLevel = 0.08f, _dmgPerLevelHigh = 0.10f;
+        float _hpPerLevelTop = 0.05f, _dmgPerLevelTop = 0.05f; // per key level above +30
         float _hpBase = 1.f, _dmgBase = 1.f;
         float _maxMult = 40.f;
         uint32 _itemsPerPlayer = 1;
@@ -358,6 +406,10 @@ namespace MythicPlus
         float _bonusAnyLootChance = 10.f;
         bool _bonusExplicitAnywhere = true; // items listed in bonus_pool.item_entries roll even outside Mythic+
         float _bonusExplicitChance = 50.f;
+        UpgradeRow _upgradeBase = DefaultUpgradeBaseRow(); // MythicPlus.Upgrade.BaseChances
+        bool _upgradeKeeperEnabled = true;  // MythicPlus.Upgrade.Keeper.Enable
+        uint32 _shardsPerDungeon = 1;       // MythicPlus.Upgrade.ShardsPerDungeon
+        uint32 _shardsPerRaid = 1;          // MythicPlus.Upgrade.ShardsPerRaid
         bool _announceProcs = false;
         std::vector<uint8> _statSlots;      // enchant slots for stat bonuses
         uint32 _weekOffset = 0;
@@ -392,6 +444,7 @@ namespace MythicPlus
         std::vector<std::vector<uint32>> _rotation;
         std::vector<LootTier> _tiers;
         std::unordered_map<uint32, Bonus> _bonuses;
+        std::unordered_map<uint8, UpgradeStat> _upgradeStats; // stat id -> ladder
         std::set<uint32> _procSpells;
         std::vector<uint32> _forcedAffixes;
 

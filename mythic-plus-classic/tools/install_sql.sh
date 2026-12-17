@@ -27,6 +27,10 @@ if [ "$FOREIGN" != "0" ]; then
 fi
 KEY=$(q "$WORLD_DB" "SELECT COUNT(*) FROM item_template WHERE entry = 99000 AND name <> 'Mythic Keystone'")
 if [ "$KEY" != "0" ]; then echo "ABORT: item_template 99000 is used by something else (change it in sql/world/43_*.sql and ITEM_KEYSTONE in src/MythicPlus.h)."; exit 1; fi
+SHARD=$(q "$WORLD_DB" "SELECT COUNT(*) FROM item_template WHERE entry = 99001 AND name <> 'Mythic Upgrade Shard'")
+if [ "$SHARD" != "0" ]; then echo "ABORT: item_template 99001 is used by something else (change it in sql/world/43_*.sql and ITEM_UPGRADE_SHARD in src/MythicPlus.h)."; exit 1; fi
+ENCH=$(q "$WORLD_DB" "SELECT COUNT(*) FROM spellitemenchantment_dbc WHERE ID BETWEEN 4000 AND 4179 AND ID NOT IN (SELECT fallback_enchant_id FROM mythic_plus_upgrade_ladder)" 2>/dev/null || q "$WORLD_DB" "SELECT COUNT(*) FROM spellitemenchantment_dbc WHERE ID BETWEEN 4000 AND 4179")
+if [ "$ENCH" != "0" ]; then echo "ABORT: spellitemenchantment_dbc 4000-4179 holds $ENCH rows from something else (sql/world/46_*.sql uses that range)."; exit 1; fi
 NPC=$(q "$WORLD_DB" "SELECT COUNT(*) FROM creature_template WHERE (entry = 900010 AND name <> 'Keystone Keeper') OR (entry = 900011 AND name <> 'Sanguine Ichor') OR (entry = 900012 AND name <> 'Explosive Orb')")
 if [ "$NPC" != "0" ]; then echo "ABORT: creature_template 900010-900012 is used by something else."; exit 1; fi
 TXT=$(q "$WORLD_DB" "SELECT COUNT(*) FROM npc_text WHERE ID = 900010 AND text0_0 NOT LIKE 'Time bends for those who race it%'")
@@ -47,6 +51,7 @@ imp sql/world/42_mythic_plus_tier_items.sql "$WORLD_DB"
 imp sql/world/43_mythic_plus_npcs_items.sql "$WORLD_DB"
 [ $WITH_SPAWNS = 1 ] && imp sql/world/44_mythic_plus_spawn_examples.sql "$WORLD_DB"
 [ $KEEP_POOL = 0 ] && imp sql/world/45_mythic_plus_bonus_pool.sql "$WORLD_DB"
+imp sql/world/46_mythic_plus_upgrade_ladder.sql "$WORLD_DB"
 echo "== tier items generated: $(q "$WORLD_DB" "SELECT COUNT(*) FROM item_template WHERE description LIKE 'Mythic+ Tier _ - item level %'")"
 echo "done. Restart the worldserver and delete the client's Cache/WDB folder."
 echo "Rollback: sql/world/49_rollback_mythic_plus_world.sql and sql/characters/49_rollback_mythic_plus_characters.sql"

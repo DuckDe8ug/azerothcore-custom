@@ -12,7 +12,7 @@
 #    MythicPlus.AnnounceOnLogin         - show your keystone on login
 #    MythicPlus.CountdownSeconds        - countdown after activating a key
 #    MythicPlus.StartLevel              - level of the first key the Keystone Keeper hands out
-#    MythicPlus.MaxLevel                - highest key level
+#    MythicPlus.MaxLevel                - highest key level (default 50; loot tiers in world.mythic_plus_loot_tiers go to tier 9 at +46)
 #    MythicPlus.DeathPenaltySeconds     - added to the timer for every player/bot death
 #    MythicPlus.RequireFreshInstance    - 1 = the key must be started before any enemy in the instance has died
 #    MythicPlus.RequireGroupLeader      - 1 = only the group leader may start a key
@@ -30,7 +30,7 @@ MythicPlus.Enable = 1
 MythicPlus.AnnounceOnLogin = 1
 MythicPlus.CountdownSeconds = 10
 MythicPlus.StartLevel = 2
-MythicPlus.MaxLevel = 30
+MythicPlus.MaxLevel = 50
 MythicPlus.DeathPenaltySeconds = 5
 MythicPlus.RequireFreshInstance = 1
 MythicPlus.RequireGroupLeader = 0
@@ -48,8 +48,11 @@ MythicPlus.ForceAffixes = ""
 #                                          "auto"  = mod-individual-progression state when IP is installed (its quests 66001+ exist), else level
 #                                          "ip"    = always IP state (plus mythic_plus_dungeons.min_level)
 #                                          "level" = only mythic_plus_dungeons.min_level (68 Outland, 78 Northrend, 70/80 heroics and raids)
-#                                         The keystone bracket (Classic / Outland / Northrend) follows: a new key goes to the highest unlocked
-#                                         bracket, the Keeper and ".mplus bracket 60|70|80" move it to another unlocked one.
+#                                         The keystone bracket follows. Brackets are the top of a level band: 19 / 29 / 39 / 49 = Classic
+#                                         leveling dungeons for levels 10-19 / 20-29 / 30-39 / 40-49 (native creature levels, for twinks),
+#                                         60 Classic, 70 Outland, 80 Northrend. A new key goes to the lowest unlocked bracket that covers the
+#                                         character's level (a level 19 twink gets 19, a level 60 gets 60), else the highest unlocked one;
+#                                         the Keeper and ".mplus bracket 19|29|39|49|60|70|80" move it to another unlocked one.
 #    MythicPlus.RequireNoBossKilled     - 1 = refuse to start where a boss is already dead (saved raid lockout / partly cleared instance)
 MythicPlus.Gating = "auto"
 MythicPlus.RequireNoBossKilled = 1
@@ -57,8 +60,12 @@ MythicPlus.RequireNoBossKilled = 1
 ########################################
 #  Creature scaling
 ########################################
-#  multiplier(level) = Base * (1 + PerLevel)^(min(level,10) - 1) * (1 + PerLevelAbove10)^(level - 10)
-#  +2 = x1.08, +5 = x1.36, +10 = x2.00, +15 = x3.22, +20 = x5.19 (with the defaults)
+#  multiplier(level) = Base * (1 + PerLevel)^(min(level,10) - 1) * (1 + PerLevelAbove10)^(min(level,30) - 10)
+#                            * (1 + PerLevelAbove30)^(level - 30)          (never above MaxMultiplier)
+#  +2 = x1.08, +5 = x1.36, +10 = x2.00, +15 = x3.22, +20 = x5.19, +25 = x8.35, +30 = x13.45,
+#  +35 = x17.2, +40 = x21.9, +45 = x28.0, +50 = x35.7 (with the defaults)
+#  Above +30 the growth slows to 5 % per level so +50 stays under MaxMultiplier 40 and every level still counts.
+#  (PerLevelAbove30 = 0.10 continues the +11..+30 curve instead: +41 = x38.4, then the x40 cap is reached.)
 #  Fortified / Tyrannical multiply on top (see world.mythic_plus_affixes).
 #  Base*Multiplier is handy if your bots outgear the content: e.g. 1.3 makes even a +2 noticeably harder.
 
@@ -68,6 +75,8 @@ MythicPlus.Scaling.HealthPerLevel = 0.08
 MythicPlus.Scaling.HealthPerLevelAbove10 = 0.10
 MythicPlus.Scaling.DamagePerLevel = 0.08
 MythicPlus.Scaling.DamagePerLevelAbove10 = 0.10
+MythicPlus.Scaling.HealthPerLevelAbove30 = 0.05
+MythicPlus.Scaling.DamagePerLevelAbove30 = 0.05
 MythicPlus.Scaling.MaxMultiplier = 40.0
 
 ########################################
@@ -157,3 +166,28 @@ MythicPlus.Bonus.StatEnchantSlots = "7,8,5"
 #    MythicPlus.Bonus.ProcScaleMax           - cap for that multiplier
 MythicPlus.Bonus.ProcReferenceItemLevel = 70
 MythicPlus.Bonus.ProcScaleMax = 5.0
+
+#
+#    UPGRADE LEVELS (stat bonuses) AND KEYSTONE KEEPER UPGRADES
+#    Every stat bonus row with upgrade_stat > 0 (sql/world/45_*.sql) gets an upgrade level 1..10 when it rolls; the
+#    amount comes from mythic_plus_upgrade_ladder (sql/world/46_*.sql). The level's chance row depends on the tier
+#    of the key / raid level (same bands as the reward tiers: +2-4 tier 1 ... +46-50 tier 9, below +2 tier 0):
+#        p(L, T) = (1 - T/9) * b[L] + (T/9) * b[11 - L]
+#    Tier 0 is exactly b, tier 9 is b reversed. Raids cap at level 20, so raid loot tops out at tier 5.
+#    The chance that a bonus rolls at all is still MythicPlus.Bonus.ChanceBase / ChancePerKeyLevel above.
+#
+#    MythicPlus.Upgrade.BaseChances      - b: 10 relative chances for upgrade levels 1..10 at tier 0
+#    MythicPlus.Upgrade.Keeper.Enable    - 1 = the Keystone Keeper offers "Upgrade a weapon or armor piece" and
+#                                          finished runs hand out Mythic Upgrade Shards (item 99001, soulbound)
+#    MythicPlus.Upgrade.ShardsPerDungeon - shards for each human player inside when a Mythic+ dungeon finishes
+#                                          (timed or over time; abandoned runs give none; bots never get shards)
+#    MythicPlus.Upgrade.ShardsPerRaid    - the same for a finished Mythic+ raid
+#    Keeper upgrade: costs 1 shard (used even if the roll is not higher), rolls one stat ladder row that fits the item
+#    and an upgrade level from the player's tier (current keystone level, or best timed raid level if that gives a
+#    higher tier). One Keeper upgrade per item; a later one replaces it only with a higher upgrade level. Items that
+#    rolled a bonus on drop cannot take a Keeper upgrade. Upgraded items lose a vendor refund, but their binding is
+#    not changed (an unbound item stays unbound and can be passed on).
+MythicPlus.Upgrade.BaseChances = "25,20,16,12,9,7,5,3,2,1"
+MythicPlus.Upgrade.Keeper.Enable = 1
+MythicPlus.Upgrade.ShardsPerDungeon = 1
+MythicPlus.Upgrade.ShardsPerRaid = 1

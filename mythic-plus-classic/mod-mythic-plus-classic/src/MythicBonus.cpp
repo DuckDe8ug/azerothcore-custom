@@ -5,8 +5,10 @@
 
 #include "Chat.h"
 #include "DatabaseEnv.h"
+#include "DBCStores.h"
 #include "GameTime.h"
 #include "Item.h"
+#include "Mail.h"
 #include "Log.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
@@ -70,7 +72,26 @@ std::string Mgr::DescribeBonus(Bonus const* b, Player* forPlayer) const
     return o.str();
 }
 
-bool Mgr::AddBonusToItem(Player* owner, Item* item, Bonus const* bonus, bool announce)
+uint8 Mgr::FindFreeStatSlot(Item* item) const
+{
+    if (!item || !item->GetTemplate())
+        return 255;
+    ItemTemplate const* proto = item->GetTemplate();
+    bool hasRandomProps = proto->RandomProperty != 0 || proto->RandomSuffix != 0;
+    for (uint8 slot : _statSlots)
+    {
+        if (slot >= PROP_ENCHANTMENT_SLOT_0 && hasRandomProps)
+            continue; // random "of the X" items keep their own stats in the PROP slots
+        if (slot == BONUS_ENCHANTMENT_SLOT && proto->socketBonus)
+            continue;
+        if (item->GetEnchantmentId(EnchantmentSlot(slot)))
+            continue;
+        return slot;
+    }
+    return 255;
+}
+
+bool Mgr::AddBonusToItem(Player* owner, Item* item, Bonus const* bonus, bool announce, uint8 upgradeLevel, uint8 source)
 {
     if (!item || !bonus)
         return false;
@@ -82,27 +103,32 @@ bool Mgr::AddBonusToItem(Player* owner, Item* item, Bonus const* bonus, bool ann
 
     ItemBonus nb;
     nb.bonusId = bonus->id;
+    nb.source = source;
     if (bonus->type == BONUS_STAT_ENCHANT)
     {
-        ItemTemplate const* proto = item->GetTemplate();
-        bool hasRandomProps = proto->RandomProperty != 0 || proto->RandomSuffix != 0;
-        for (uint8 slot : _statSlots)
+        uint32 enchantId = bonus->enchantId;
+        if (bonus->IsLadder())
         {
-            if (slot >= PROP_ENCHANTMENT_SLOT_0 && hasRandomProps)
-                continue; // random "of the X" items keep their own stats in the PROP slots
-            if (slot == BONUS_ENCHANTMENT_SLOT && proto->socketBonus)
-                continue;
-            if (item->GetEnchantmentId(EnchantmentSlot(slot)))
-                continue;
-            nb.enchantSlot = slot;
-            break;
+            if (!upgradeLevel)
+                upgradeLevel = RollUpgradeLevel(0);
+            upgradeLevel = std::min<uint8>(upgradeLevel, UPGRADE_LEVELS);
+            UpgradeStep const* step = nullptr;
+            for (uint8 l = upgradeLevel; l >= 1 && !step; --l) // a level whose enchant failed validation falls back to the next lower one
+                if ((step = GetUpgradeStep(bonus->upgradeStat, l)))
+                    upgradeLevel = l;
+            if (!step)
+                return false;
+            enchantId = step->enchantId;
+            nb.upgradeLevel = upgradeLevel;
         }
+        nb.enchantId = enchantId;
+        nb.enchantSlot = FindFreeStatSlot(item);
         if (nb.enchantSlot == 255)
             return false; // no free slot
         bool equipped = owner && item->IsEquipped() && item->GetOwnerGUID() == owner->GetGUID();
         if (equipped)
             owner->ApplyEnchantment(item, EnchantmentSlot(nb.enchantSlot), false);
-        item->SetEnchantment(EnchantmentSlot(nb.enchantSlot), bonus->enchantId, 0, 0);
+        item->SetEnchantment(EnchantmentSlot(nb.enchantSlot), enchantId, 0, 0);
         if (equipped)
             owner->ApplyEnchantment(item, EnchantmentSlot(nb.enchantSlot), true);
         if (owner && item->IsInWorld())
@@ -113,11 +139,50 @@ bool Mgr::AddBonusToItem(Player* owner, Item* item, Bonus const* bonus, bool ann
         std::unique_lock<std::shared_mutex> g(_bonusLock);
         _itemBonuses[low].push_back(nb);
     }
-    CharacterDatabase.Execute("REPLACE INTO `mythic_item_bonus` (`item_guid`, `bonus_id`, `enchant_slot`, `item_entry`, `created`) VALUES ({}, {}, {}, {}, UNIX_TIMESTAMP())",
-        low, bonus->id, nb.enchantSlot, item->GetEntry());
+    CharacterDatabase.Execute("REPLACE INTO `mythic_item_bonus` (`item_guid`, `bonus_id`, `enchant_slot`, `item_entry`, `created`, `enchant_id`, `upgrade_level`, `source`) "
+        "VALUES ({}, {}, {}, {}, UNIX_TIMESTAMP(), {}, {}, {})",
+        low, bonus->id, nb.enchantSlot, item->GetEntry(), nb.enchantId, nb.upgradeLevel, nb.source);
 
     if (announce && owner && !IsBot(owner))
-        ChatHandler(owner->GetSession()).PSendSysMessage("|cffff8000[Mythic+]|r {} rolled a bonus: {}", ItemName(item), DescribeBonus(bonus, owner));
+        ChatHandler(owner->GetSession()).PSendSysMessage("|cffff8000[Mythic+]|r {} rolled a bonus: {}", ItemName(item), DescribeItemBonus(nb, owner));
+    return true;
+}
+
+bool Mgr::RemoveItemBonus(Player* owner, Item* item, uint32 bonusId)
+{
+    if (!item)
+        return false;
+    uint32 low = item->GetGUID().GetCounter();
+    ItemBonus found;
+    bool have = false;
+    for (ItemBonus const& ib : GetItemBonuses(low))
+        if (ib.bonusId == bonusId)
+        {
+            found = ib;
+            have = true;
+        }
+    if (!have)
+        return false;
+    if (found.enchantSlot != 255 && item->GetEnchantmentId(EnchantmentSlot(found.enchantSlot)) == EffectiveEnchant(found))
+    {
+        bool equipped = owner && item->IsEquipped() && item->GetOwnerGUID() == owner->GetGUID();
+        if (equipped)
+            owner->ApplyEnchantment(item, EnchantmentSlot(found.enchantSlot), false);
+        item->ClearEnchantment(EnchantmentSlot(found.enchantSlot));
+        if (owner && item->IsInWorld())
+            item->SetState(ITEM_CHANGED, owner);
+    }
+    {
+        std::unique_lock<std::shared_mutex> g(_bonusLock);
+        auto it = _itemBonuses.find(low);
+        if (it != _itemBonuses.end())
+        {
+            it->second.erase(std::remove_if(it->second.begin(), it->second.end(), [bonusId](ItemBonus const& b) { return b.bonusId == bonusId; }), it->second.end());
+            if (it->second.empty())
+                _itemBonuses.erase(it);
+        }
+    }
+    CharacterDatabase.Execute("DELETE FROM `mythic_item_bonus` WHERE `item_guid` = {} AND `bonus_id` = {}", low, bonusId);
     return true;
 }
 
@@ -131,8 +196,8 @@ void Mgr::ClearItemBonuses(Player* owner, Item* item)
     {
         if (ib.enchantSlot == 255)
             continue;
-        Bonus const* b = GetBonus(ib.bonusId);
-        if (b && item->GetEnchantmentId(EnchantmentSlot(ib.enchantSlot)) != b->enchantId)
+        uint32 enchantId = EffectiveEnchant(ib);
+        if (enchantId && item->GetEnchantmentId(EnchantmentSlot(ib.enchantSlot)) != enchantId)
             continue; // slot was overwritten by something else since
         bool equipped = owner && item->IsEquipped();
         if (equipped)
@@ -222,7 +287,9 @@ uint32 Mgr::RollBonuses(Player* owner, Item* item, uint8 keyLevel, RollMode mode
         if (!pick)
             break;
         candidates.erase(std::remove(candidates.begin(), candidates.end(), pick), candidates.end());
-        if (AddBonusToItem(owner, item, pick, true))
+        // stat ladder rows also roll their upgrade level 1..10 from the chance row of this key's tier
+        uint8 upgradeLevel = pick->IsLadder() ? RollUpgradeLevel(UpgradeTierForLevel(mode == ROLL_MYTHIC ? keyLevel : 0)) : 0;
+        if (AddBonusToItem(owner, item, pick, true, upgradeLevel, SOURCE_DROP))
         {
             ++added;
             if (pick->IsProc())
@@ -290,6 +357,284 @@ void Mgr::GiveTestKit(Player* player)
             return;
         }
     } while (r->NextRow());
+}
+
+// ------------------------------------------------------------------------------------------------
+// upgrade levels (stat ladders) and the Keystone Keeper upgrade
+// ------------------------------------------------------------------------------------------------
+uint32 Mgr::EffectiveEnchant(ItemBonus const& ib) const
+{
+    if (ib.enchantId)
+        return ib.enchantId;
+    Bonus const* b = GetBonus(ib.bonusId);
+    return b && b->type == BONUS_STAT_ENCHANT ? b->enchantId : 0;
+}
+
+std::string Mgr::DescribeItemBonus(ItemBonus const& ib, Player* forPlayer) const
+{
+    Bonus const* b = GetBonus(ib.bonusId);
+    if (!b)
+        return "unknown bonus #" + std::to_string(ib.bonusId);
+    if (b->type != BONUS_STAT_ENCHANT)
+        return DescribeBonus(b, forPlayer);
+
+    std::string text;
+    bool custom = false;
+    uint32 enchantId = EffectiveEnchant(ib);
+    SpellItemEnchantmentEntry const* e = enchantId ? sSpellItemEnchantmentStore.LookupEntry(enchantId) : nullptr;
+    if (b->IsLadder() && ib.upgradeLevel)
+        if (UpgradeStat const* us = GetUpgradeStat(b->upgradeStat))
+        {
+            if (e)
+                text = "+" + std::to_string(e->amount[0]) + " " + us->name;
+            UpgradeStep const& s = us->steps[std::min<uint8>(ib.upgradeLevel, UPGRADE_LEVELS) - 1];
+            custom = s.enchantId == enchantId && s.custom;
+        }
+    if (text.empty() && e && e->description[0] && *e->description[0])
+        text = e->description[0];
+    if (text.empty())
+        text = b->name;
+
+    std::ostringstream o;
+    o << "|cff1eff00" << text << "|r";
+    if (ib.upgradeLevel)
+        o << " (upgrade level " << uint32(ib.upgradeLevel) << "/" << uint32(UPGRADE_LEVELS) << ")";
+    if (ib.source == SOURCE_KEEPER)
+        o << " [Keystone Keeper]";
+    if (custom)
+        o << " |cff808080(server-side enchant: may not show on the item tooltip)|r";
+    return o.str();
+}
+
+UpgradeStat const* Mgr::GetUpgradeStat(uint8 stat) const
+{
+    auto it = _upgradeStats.find(stat);
+    return it == _upgradeStats.end() ? nullptr : &it->second;
+}
+
+UpgradeStep const* Mgr::GetUpgradeStep(uint8 stat, uint8 level) const
+{
+    if (level < 1 || level > UPGRADE_LEVELS)
+        return nullptr;
+    UpgradeStat const* us = GetUpgradeStat(stat);
+    if (!us || !us->steps[level - 1].enchantId)
+        return nullptr;
+    return &us->steps[level - 1];
+}
+
+uint8 Mgr::UpgradeTierForLevel(uint8 keyOrRaidLevel) const
+{
+    // same bands as the reward tiers (mythic_plus_loot_tiers): +2-4 tier 1, 5-7 tier 2, 8-10 tier 3, 11-14 tier 4,
+    // 15-30 tier 5, 31-35 tier 6, 36-40 tier 7, 41-45 tier 8, 46-50 tier 9; below +2 (or no key) tier 0
+    LootTier const* t = keyOrRaidLevel >= 2 ? GetTierForLevel(keyOrRaidLevel) : nullptr;
+    return t ? std::min<uint8>(t->tier, UPGRADE_MAX_TIER) : 0;
+}
+
+uint8 Mgr::RollUpgradeLevel(uint8 tier) const
+{
+    return PickUpgradeLevel(_upgradeBase, tier, float(rand_norm()));
+}
+
+uint8 Mgr::PlayerUpgradeLevelSource(Player* player)
+{
+    if (!player)
+        return 0;
+    Keystone k = GetKeystone(player);
+    uint8 keyLevel = k.Valid() ? k.level : 0;
+    uint8 raidBest = _raidEnabled ? GetRaidLevel(player).best : 0;
+    return UpgradeTierForLevel(raidBest) > UpgradeTierForLevel(keyLevel) ? raidBest : keyLevel;
+}
+
+bool Mgr::GetKeeperBonus(Item* item, ItemBonus& out)
+{
+    if (!item)
+        return false;
+    for (ItemBonus const& ib : GetItemBonuses(item->GetGUID().GetCounter()))
+        if (ib.source == SOURCE_KEEPER)
+        {
+            out = ib;
+            return true;
+        }
+    return false;
+}
+
+bool Mgr::IsKeeperEligible(Player* player, Item* item, std::string* why)
+{
+    auto no = [why](char const* reason) { if (why) *why = reason; return false; };
+    if (!player || !item || item->GetOwnerGUID() != player->GetGUID())
+        return no("That item is not yours.");
+    ItemTemplate const* proto = item->GetTemplate();
+    if (!proto || (proto->Class != ITEM_CLASS_WEAPON && proto->Class != ITEM_CLASS_ARMOR))
+        return no("Only weapons and armor can be upgraded.");
+    if (proto->InventoryType == INVTYPE_NON_EQUIP || proto->InventoryType == INVTYPE_BODY || proto->InventoryType == INVTYPE_TABARD)
+        return no("Only weapons and armor can be upgraded (no shirts or tabards).");
+    if (!Player::IsEquipmentPos(item->GetPos()) && !Player::IsInventoryPos(item->GetPos()))
+        return no("The item has to be equipped or in your bags (not in the bank).");
+    if (item->IsBroken())
+        return no("Repair the item first.");
+    bool keeper = false;
+    for (ItemBonus const& ib : GetItemBonuses(item->GetGUID().GetCounter()))
+    {
+        if (ib.source != SOURCE_KEEPER)
+            return no("This item already rolled a Mythic+ bonus when it dropped, so it cannot take a Keeper upgrade.");
+        keeper = true;
+    }
+    if (!keeper && FindFreeStatSlot(item) == 255)
+        return no("This item has no free enchant slot for an upgrade (random-stat item with a socket bonus).");
+    return true;
+}
+
+bool Mgr::KeeperUpgrade(Player* player, Item* item, std::string& message)
+{
+    if (!_enabled || !_bonusEnabled || !_upgradeKeeperEnabled || !player || IsBot(player))
+    {
+        message = "Keystone Keeper upgrades are disabled.";
+        return false;
+    }
+    if (!IsKeeperEligible(player, item, &message))
+        return false;
+    if (!player->HasItemCount(ITEM_UPGRADE_SHARD, 1, false))
+    {
+        message = "You need a Mythic Upgrade Shard. Every finished Mythic+ dungeon or raid gives one to each player inside.";
+        return false;
+    }
+
+    ItemTemplate const* proto = item->GetTemplate();
+    uint8 sourceLevel = PlayerUpgradeLevelSource(player);
+    uint8 tier = UpgradeTierForLevel(sourceLevel);
+    uint8 reqLevel = uint8(std::min<uint32>(proto->RequiredLevel ? proto->RequiredLevel : player->GetLevel(), 255));
+
+    std::vector<Bonus const*> candidates;
+    uint32 total = 0;
+    for (auto const& [id, b] : _bonuses)
+    {
+        if (!b.IsLadder() || !b.enabled || b.weight == 0 || !b.itemEntries.empty() || sourceLevel < b.minKeyLevel)
+            continue;
+        if ((b.minReqLevel && reqLevel < b.minReqLevel) || (b.maxReqLevel && reqLevel > b.maxReqLevel))
+            continue;
+        if (b.itemClass >= 0 && uint32(b.itemClass) != proto->Class)
+            continue;
+        if (b.subclassMask && !(b.subclassMask & (1u << proto->SubClass)))
+            continue;
+        if (b.invTypeMask && !(b.invTypeMask & (1u << proto->InventoryType)))
+            continue;
+        candidates.push_back(&b);
+        total += b.weight;
+    }
+    if (candidates.empty() || !total)
+    {
+        message = "No upgrade stat fits this item type. Your shard was not used.";
+        return false;
+    }
+    uint32 r = urand(1, total);
+    Bonus const* pick = candidates.back();
+    for (Bonus const* b : candidates)
+    {
+        if (r <= b->weight)
+        {
+            pick = b;
+            break;
+        }
+        r -= b->weight;
+    }
+
+    // resolve the level the item would really get (levels with an invalid enchant fall back to the next lower one)
+    uint8 level = RollUpgradeLevel(tier);
+    UpgradeStep const* step = nullptr;
+    for (uint8 l = level; l >= 1 && !step; --l)
+        if ((step = GetUpgradeStep(pick->upgradeStat, l)))
+            level = l;
+    if (!step)
+    {
+        message = "The upgrade ladder for that stat is not loaded (check mythic_plus_upgrade_ladder). Your shard was not used.";
+        return false;
+    }
+
+    // pay: the shard is used even if the roll is not higher than the current upgrade
+    player->DestroyItemCount(ITEM_UPGRADE_SHARD, 1, true);
+
+    UpgradeStat const* us = GetUpgradeStat(pick->upgradeStat);
+    std::string rolled = "+" + std::to_string(step->amount) + " " + (us ? us->name : pick->name) + " (upgrade level " + std::to_string(level) + "/10)";
+
+    ItemBonus old;
+    bool hasOld = GetKeeperBonus(item, old);
+    if (hasOld && level <= old.upgradeLevel)
+    {
+        message = "The shard rolled " + rolled + ", which is not higher than the current upgrade " + DescribeItemBonus(old, player) +
+            ". The item keeps its upgrade; the shard is used up.";
+        return true;
+    }
+    if (hasOld)
+        RemoveItemBonus(player, item, old.bonusId);
+    if (!AddBonusToItem(player, item, pick, false, level, SOURCE_KEEPER))
+    {
+        // should not happen (eligibility checked a free slot); put things back and refund the shard
+        if (hasOld)
+            if (Bonus const* ob = GetBonus(old.bonusId))
+                AddBonusToItem(player, item, ob, false, old.upgradeLevel, SOURCE_KEEPER);
+        ItemPosCountVec dest;
+        if (player->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, ITEM_UPGRADE_SHARD, 1) == EQUIP_ERR_OK)
+            if (Item* s = player->StoreNewItem(dest, ITEM_UPGRADE_SHARD, true))
+                player->SendNewItem(s, 1, true, false);
+        message = "The upgrade could not be applied (no free enchant slot). Your shard was returned.";
+        return false;
+    }
+
+    // the upgrade is not refundable at a vendor; binding is left alone, so an unbound item can still be passed on
+    if (item->IsRefundable())
+        item->SetNotRefundable(player);
+
+    ItemBonus now;
+    GetKeeperBonus(item, now);
+    message = ItemName(item) + " upgraded: " + DescribeItemBonus(now, player) + (hasOld ? " (replaces upgrade level " + std::to_string(old.upgradeLevel) + ")." : ".");
+    return true;
+}
+
+void Mgr::GiveUpgradeShards(Map* map, Run* run)
+{
+    if (!map || !run || !_upgradeKeeperEnabled)
+        return;
+    uint32 count = run->raid ? _shardsPerRaid : _shardsPerDungeon;
+    if (!count)
+        return;
+    if (!sObjectMgr->GetItemTemplate(ITEM_UPGRADE_SHARD))
+    {
+        LOG_ERROR("module", "[MythicPlus] item {} (Mythic Upgrade Shard) is missing - import sql/world/43_mythic_plus_npcs_items.sql and restart", ITEM_UPGRADE_SHARD);
+        return;
+    }
+    for (auto const& ref : map->GetPlayers())
+    {
+        Player* p = ref.GetSource();
+        if (!p || IsBot(p) || !p->GetSession())
+            continue; // bots never get shards
+        ItemPosCountVec dest;
+        if (p->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, ITEM_UPGRADE_SHARD, count) == EQUIP_ERR_OK)
+        {
+            if (Item* it = p->StoreNewItem(dest, ITEM_UPGRADE_SHARD, true))
+                p->SendNewItem(it, count, true, false);
+        }
+        else if (_mailIfBagsFull)
+        {
+            if (Item* it = Item::CreateItem(ITEM_UPGRADE_SHARD, count, p))
+            {
+                CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+                it->SaveToDB(trans);
+                MailDraft("Mythic Upgrade Shard", "Your bags were full, so your Mythic Upgrade Shard was sent by mail.")
+                    .AddItem(it)
+                    .SendMailTo(trans, MailReceiver(p, p->GetGUID().GetCounter()), MailSender(MAIL_NORMAL, 0, MAIL_STATIONERY_GM), MAIL_CHECK_MASK_COPIED);
+                CharacterDatabase.CommitTransaction(trans);
+                ChatHandler(p->GetSession()).SendSysMessage("|cffff8000[Mythic+]|r Bags full - your Mythic Upgrade Shard was mailed to you.");
+            }
+            continue;
+        }
+        else
+        {
+            ChatHandler(p->GetSession()).SendSysMessage("|cffff8000[Mythic+]|r Bags full - no Mythic Upgrade Shard for this run.");
+            continue;
+        }
+        ChatHandler(p->GetSession()).PSendSysMessage("|cffff8000[Mythic+]|r You receive {} Mythic Upgrade Shard{}. Spend it at the Keystone Keeper to upgrade a weapon or armor piece.",
+            count, count == 1 ? "" : "s");
+    }
 }
 
 // ------------------------------------------------------------------------------------------------

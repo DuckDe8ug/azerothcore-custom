@@ -7,7 +7,7 @@ walks through the examples.
 
 | Column | Meaning |
 |---|---|
-| `bonus_id` | unique number. **Use 100+ for your own**, because the file deletes and re-inserts ids below 100 |
+| `bonus_id` | unique number. **Use 100+ for your own**, because the file deletes and re-inserts ids below 100 (and 201-251, the leveling-dungeon stat bands) |
 | `name`, `description` | shown by `.mplus bonus` (procs don't appear in the tooltip) |
 | `type` | 1 stat enchant, 2 proc when you are struck, 3 proc when you cast a harmful spell, 4 extra melee swing, 5 double damage on special attacks, 6 proc on melee hit |
 | `spell_id` | spell cast by types 2, 3, 6 |
@@ -51,7 +51,7 @@ Change the `item_entries` list. Example: move the extra swing from Dal'Rend's Sa
 UPDATE mythic_plus_bonus_pool SET item_entries = '13053,12798' WHERE bonus_id = 4;
 ```
 
-Tier copies are matched by their base item, so `'18717'` also covers 1187171 … 1187175.
+Tier copies are matched by their base item, so `'18717'` also covers 1187171 … 1187179.
 
 Then import the file and type `.mplus reload` in game (no restart needed).
 

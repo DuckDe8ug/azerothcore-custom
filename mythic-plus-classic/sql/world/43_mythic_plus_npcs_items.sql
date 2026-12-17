@@ -1,5 +1,5 @@
 -- mod-mythic-plus-classic : keystone item, Keystone Keeper NPC, affix helper NPCs
--- Import into acore_world. IDs: item 99000, creatures 900010-900012, npc_text 900010.
+-- Import into acore_world. IDs: items 99000 (keystone) and 99001 (upgrade shard), creatures 900010-900012, npc_text 900010.
 
 -- ---------------------------------------------------------------- Mythic Keystone (token; the real key lives in characters.mythic_plus_keystone)
 DELETE FROM `item_template` WHERE `entry` = 99000;
@@ -8,6 +8,16 @@ INSERT INTO `item_template` (`entry`, `class`, `subclass`, `SoundOverrideSubclas
 DELETE FROM `item_dbc` WHERE `ID` = 99000;
 INSERT INTO `item_dbc` (`ID`, `ClassID`, `SubclassID`, `Sound_Override_Subclassid`, `Material`, `DisplayInfoID`, `InventoryType`, `SheatheType`) VALUES
 (99000, 15, 0, -1, 4, 24687, 0, 0);
+
+-- ---------------------------------------------------------------- Mythic Upgrade Shard (soulbound currency for Keystone Keeper upgrades)
+-- One per finished Mythic+ dungeon or raid for every human player inside. Soulbound (bonding 1) so it cannot be traded
+-- or mailed to another character. Not usable on its own: the Keystone Keeper's "Upgrade a weapon or armor piece" uses it.
+DELETE FROM `item_template` WHERE `entry` = 99001;
+INSERT INTO `item_template` (`entry`, `class`, `subclass`, `SoundOverrideSubclass`, `name`, `displayid`, `Quality`, `Flags`, `BuyCount`, `BuyPrice`, `SellPrice`, `InventoryType`, `ItemLevel`, `RequiredLevel`, `maxcount`, `stackable`, `bonding`, `description`, `Material`, `VerifiedBuild`) VALUES
+(99001, 15, 0, -1, 'Mythic Upgrade Shard', 37755, 4, 0, 1, 0, 0, 0, 60, 0, 0, 200, 1, 'Bring it to the Keystone Keeper to give one weapon or armor piece a random stat upgrade.', 2, 12340);
+DELETE FROM `item_dbc` WHERE `ID` = 99001;
+INSERT INTO `item_dbc` (`ID`, `ClassID`, `SubclassID`, `Sound_Override_Subclassid`, `Material`, `DisplayInfoID`, `InventoryType`, `SheatheType`) VALUES
+(99001, 15, 0, -1, 2, 37755, 0, 0);
 
 -- ---------------------------------------------------------------- creatures
 DELETE FROM `creature_template`       WHERE `entry`      IN (900010, 900011, 900012);

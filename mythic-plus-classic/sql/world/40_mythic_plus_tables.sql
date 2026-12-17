@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS `mythic_plus_dungeons` (
   `enabled`         TINYINT UNSIGNED NOT NULL DEFAULT 1,
   `kind`            TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0 dungeon (keystone), 1 raid (raid level)',
   `difficulty_mask` TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'bit 1<<map difficulty: 1 normal/10N, 2 heroic/25N, 4 10H, 8 25H; 0 = any',
-  `bracket`         TINYINT UNSIGNED NOT NULL DEFAULT 60 COMMENT 'keystone bracket: 60 Classic, 70 Outland, 80 Northrend',
+  `bracket`         TINYINT UNSIGNED NOT NULL DEFAULT 60 COMMENT 'keystone bracket = top of its level band: 19/29/39/49 Classic leveling, 60 Classic, 70 Outland, 80 Northrend',
   `req_ip_state`    TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'mod-individual-progression state needed (IP gating mode)',
   `min_level`       TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'character level needed for a key / raid start',
   `scale_level`     TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'raise lower-level enemies to this level (health/damage follow); 0 = keep',
@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS `mythic_plus_bonus_pool` (
   `min_req_level`       TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'only items whose RequiredLevel is >= this (0 = no bound)',
   `max_req_level`       TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'only items whose RequiredLevel is <= this (0 = no bound)',
   `ilvl_scaling`        TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '1 = flat_value is multiplied by item level / MythicPlus.Bonus.ProcReferenceItemLevel',
+  `upgrade_stat`        TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'type 1: > 0 = amount from mythic_plus_upgrade_ladder (stat id), upgrade level 1..10 rolled from the tier chance row',
   `min_key_level`       TINYINT UNSIGNED NOT NULL DEFAULT 0,
   `weight`              INT UNSIGNED     NOT NULL DEFAULT 100,
   `enabled`             TINYINT UNSIGNED NOT NULL DEFAULT 1,
@@ -88,10 +89,23 @@ CREATE TABLE IF NOT EXISTS `mythic_plus_bonus_pool` (
   PRIMARY KEY (`bonus_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='mod-mythic-plus-classic';
 
+-- Stat amounts per upgrade level (1..10). Filled by sql/world/46_mythic_plus_upgrade_ladder.sql.
+CREATE TABLE IF NOT EXISTS `mythic_plus_upgrade_ladder` (
+  `stat`       TINYINT UNSIGNED NOT NULL COMMENT 'stat id, referenced by mythic_plus_bonus_pool.upgrade_stat',
+  `level`      TINYINT UNSIGNED NOT NULL COMMENT 'upgrade level 1..10',
+  `stat_name`  VARCHAR(64)      NOT NULL DEFAULT '',
+  `item_mod`   INT UNSIGNED     NOT NULL DEFAULT 0 COMMENT 'ItemModType the enchant applies (checked at startup)',
+  `amount`     INT UNSIGNED     NOT NULL DEFAULT 0,
+  `enchant_id` INT UNSIGNED     NOT NULL DEFAULT 0 COMMENT 'SpellItemEnchantment id (client dbc, or a server-only spellitemenchantment_dbc row)',
+  `custom`     TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '1 = server-only enchant row: the stat applies, the 3.3.5 client tooltip may not show it',
+  `fallback_enchant_id` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'server-only row used if enchant_id fails the startup check',
+  PRIMARY KEY (`stat`, `level`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='mod-mythic-plus-classic: upgrade-level stat ladders';
+
 CREATE TABLE IF NOT EXISTS `mythic_plus_testkit` (
   `sort`       TINYINT UNSIGNED NOT NULL,
   `item_entry` INT UNSIGNED     NOT NULL,
-  `tier`       TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0 = the original item, 1..5 = the tier copy',
+  `tier`       TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0 = the original item, 1..9 = the tier copy',
   `bonus_id`   INT UNSIGNED     NOT NULL DEFAULT 0,
   `comment`    VARCHAR(255)     NOT NULL DEFAULT '',
   PRIMARY KEY (`sort`)
@@ -123,6 +137,10 @@ SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE `mythic_plus_bonus_pool` ADD COLU
 PREPARE mp_st FROM @s; EXECUTE mp_st; DEALLOCATE PREPARE mp_st;
 SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE `mythic_plus_bonus_pool` ADD COLUMN `ilvl_scaling` TINYINT UNSIGNED NOT NULL DEFAULT 0', 'DO 0') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mythic_plus_bonus_pool' AND COLUMN_NAME = 'ilvl_scaling');
 PREPARE mp_st FROM @s; EXECUTE mp_st; DEALLOCATE PREPARE mp_st;
+SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE `mythic_plus_bonus_pool` ADD COLUMN `upgrade_stat` TINYINT UNSIGNED NOT NULL DEFAULT 0', 'DO 0') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mythic_plus_bonus_pool' AND COLUMN_NAME = 'upgrade_stat');
+PREPARE mp_st FROM @s; EXECUTE mp_st; DEALLOCATE PREPARE mp_st;
+SET @s = (SELECT IF(COUNT(*) = 0, 'ALTER TABLE `mythic_plus_upgrade_ladder` ADD COLUMN `fallback_enchant_id` INT UNSIGNED NOT NULL DEFAULT 0', 'DO 0') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mythic_plus_upgrade_ladder' AND COLUMN_NAME = 'fallback_enchant_id');
+PREPARE mp_st FROM @s; EXECUTE mp_st; DEALLOCATE PREPARE mp_st;
 ALTER TABLE `mythic_plus_dungeons` MODIFY `boss_entries` VARCHAR(512) NOT NULL DEFAULT '';
 
 DELETE FROM `mythic_plus_affixes`;
@@ -148,4 +166,10 @@ INSERT INTO `mythic_plus_loot_tiers` (`tier`, `min_key_level`, `ilvl_add`, `stat
 (2,  5, 12, 1.16),
 (3,  8, 18, 1.25),
 (4, 11, 24, 1.34),
-(5, 15, 30, 1.45);
+(5, 15, 30, 1.45),
+-- keys +31 .. +50 (MythicPlus.MaxLevel 50): one more tier every 5 key levels, +6 item level each, stat steps keep growing.
+-- Tier 9 is the last possible tier (entry = 1000000 + base * 10 + tier has one digit for the tier).
+(6, 31, 36, 1.57),
+(7, 36, 42, 1.70),
+(8, 41, 48, 1.84),
+(9, 46, 54, 2.00);
